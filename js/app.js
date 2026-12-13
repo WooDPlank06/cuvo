@@ -1,6 +1,10 @@
 import { COLORS, STATUS, gardeWindow, gardeStatus, defaultGarde, rulePairing, heuristicParseLabel, regionFor, KNOWN_APPELLATIONS } from "./data.js";
-import { WEBLLM_MODELS, llmLabel, loadWebLLM, webllmReady, webgpuAvailable, llmParseLabel, llmPairing, llmAsk } from "./llm.js";
-import { ocr, fileToImage, startCamera, stopCamera } from "./scan.js";
+import { WEBLLM_MODELS, llmLabel, loadWebLLM, webllmReady, webgpuAvailable, llmParseLabel, llmPairing, llmAsk, llmParseInvoice } from "./llm.js";
+import { ocr, fileToImage, startCamera, stopCamera, thumbnail } from "./scan.js";
+import { consumption, purchaseAdvice, timeline, monthlyDrinks, MOODS, moodPicks } from "./insights.js";
+import { REGIONS, GRAPES, mapSvg } from "./guide.js";
+import { readSheet, writeXlsx, guessMapping, rowsToWines, winesToRows, parseInvoice, FIELD_LABELS } from "./importer.js";
+import { qrSvg, wineUrl, wineIdFrom, readQr } from "./qr.js";
 import { SYNCED_SETTINGS, loadSyncCfg, saveSyncCfg, clearSyncCfg, encodeLinkCode, decodeLinkCode, mergeData, sameData, pullGist, pushGist, findGist, createGist } from "./sync.js";
 
 // ------------------------------------------------------------------ état
@@ -12,7 +16,9 @@ const DEFAULT_SETTINGS = {
   llmProvider: "rules", webllmModel: WEBLLM_MODELS[1].id,
   ollamaUrl: "http://localhost:11434", ollamaModel: "qwen2.5:1.5b",
   openaiUrl: "http://localhost:1234/v1", openaiModel: "", openaiKey: "",
+  cellars: [], racks: [], // caves (noms) et casiers du plan : { id, name, cellar, rows, cols }
 };
+const LIST_KINDS = { acheter: "À acheter", gouter: "À goûter", offrir: "À offrir" };
 
 let state = load();
 let fileHandle = null; // File System Access API
@@ -30,27 +36,32 @@ function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(LS_KEY));
     if (raw?.settings?.cellarName === "Cave Mouille") { raw.settings.cellarName = "Ma cave"; raw.settingsUpdatedAt = new Date().toISOString(); localStorage.setItem(LS_KEY, JSON.stringify(raw)); } // ancien nom par défaut
-    if (raw && Array.isArray(raw.wines)) return { wines: raw.wines, history: raw.history || [], deleted: raw.deleted || {}, settings: { ...DEFAULT_SETTINGS, ...raw.settings }, settingsUpdatedAt: raw.settingsUpdatedAt || "", updatedAt: raw.updatedAt };
+    if (raw && Array.isArray(raw.wines)) return { wines: raw.wines, lists: raw.lists || [], history: raw.history || [], deleted: raw.deleted || {}, settings: { ...DEFAULT_SETTINGS, ...raw.settings }, settingsUpdatedAt: raw.settingsUpdatedAt || "", updatedAt: raw.updatedAt };
   } catch {}
-  return { wines: [], history: [], deleted: {}, settings: { ...DEFAULT_SETTINGS }, settingsUpdatedAt: "", updatedAt: null };
+  return { wines: [], lists: [], history: [], deleted: {}, settings: { ...DEFAULT_SETTINGS }, settingsUpdatedAt: "", updatedAt: null };
 }
 
 // Horodatage par vin (nécessaire à la fusion entre appareils) : on compare à l'instantané précédent,
 // ce qui couvre toutes les modifications (fiche, +/−, suppression, annulation, import, remise à zéro).
-let snap = new Map(), snapSettings = "";
+let snap = new Map(), snapLists = new Map(), snapSettings = "";
 const wineSig = (w) => JSON.stringify({ ...w, updatedAt: undefined });
 const sharedSettings = () => Object.fromEntries(SYNCED_SETTINGS.map((k) => [k, state.settings[k]]));
 function snapshot() {
   snap = new Map(state.wines.map((w) => [w.id, wineSig(w)]));
+  snapLists = new Map(state.lists.map((x) => [x.id, wineSig(x)]));
   snapSettings = JSON.stringify(sharedSettings());
 }
-function stamp(now) {
+function stampArr(arr, before, now) {
   const ids = new Set();
-  for (const w of state.wines) {
+  for (const w of arr) {
     ids.add(w.id);
-    if (snap.get(w.id) !== wineSig(w) || state.deleted[w.id]) { w.updatedAt = now; delete state.deleted[w.id]; }
+    if (before.get(w.id) !== wineSig(w) || state.deleted[w.id]) { w.updatedAt = now; delete state.deleted[w.id]; }
   }
-  for (const id of snap.keys()) if (!ids.has(id)) state.deleted[id] = now;
+  for (const id of before.keys()) if (!ids.has(id)) state.deleted[id] = now;
+}
+function stamp(now) {
+  stampArr(state.wines, snap, now);
+  stampArr(state.lists, snapLists, now);
   if (JSON.stringify(sharedSettings()) !== snapSettings) state.settingsUpdatedAt = now;
   snapshot();
 }
@@ -84,7 +95,7 @@ function setSaveState(s, msg) {
   el.className = "save-state " + (s === "ok" ? "" : s);
   el.title = msg || (s === "ok" ? `Enregistré${fileHandle ? " dans " + fileHandle.name : " dans le navigateur"}` : "Enregistrement…");
 }
-const exportPayload = () => ({ app: "cuvo", version: 1, exportedAt: new Date().toISOString(), wines: state.wines, history: state.history, settings: { ...state.settings, openaiKey: "" } });
+const exportPayload = () => ({ app: "cuvo", version: 1, exportedAt: new Date().toISOString(), wines: state.wines, lists: state.lists, history: state.history, settings: { ...state.settings, openaiKey: "" } });
 
 // Synchronisation entre onglets ouverts (mise à jour auto).
 const channel = "BroadcastChannel" in window ? new BroadcastChannel("cuvo") : null;
@@ -97,14 +108,26 @@ const unitValue = (w) => Number(w.value) || Number(w.price) || 0;
 const vol = (n, liters) => state.settings.volume === "liters" ? `${liters.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} L` : `${n} bouteille${n > 1 ? "s" : ""}`;
 const wineTitle = (w) => [w.domaine, w.name && w.name !== w.domaine ? w.name : ""].filter(Boolean).join(" · ") || "Sans nom";
 const statusOf = (w) => gardeStatus(w, year(), Number(state.settings.soonYears) || 0);
+const tastingsOf = (w) => (w.tastings || []).filter((t) => !t.deleted);
+const ratingOf = (w) => { const r = tastingsOf(w).filter((t) => t.rating).map((t) => t.rating); return r.length ? r.reduce((a, b) => a + b, 0) / r.length : 0; };
+const starStr = (r) => r ? "★".repeat(Math.round(r)) + "☆".repeat(5 - Math.round(r)) : "";
+const tagsOf = (w) => String(w.tags || "").split(",").map((t) => t.trim()).filter(Boolean);
+const cellarsAll = () => [...new Set([...(state.settings.cellars || []), ...state.wines.map((w) => w.cellar).filter(Boolean)])].sort((a, b) => a.localeCompare(b, "fr"));
+const slotsOf = (w) => w.slots || [];
+const rackById = (id) => (state.settings.racks || []).find((r) => r.id === id);
+const slotLabel = (slot) => { const [id, r, c] = slot.split(":"); const k = rackById(id); return k ? `${k.name} · R${Number(r) + 1} C${Number(c) + 1}` : ""; };
+function trimSlots(w) { if (slotsOf(w).length > (w.quantity || 0)) w.slots = w.slots.slice(0, w.quantity || 0); }
+const formatLabel = (f) => { const n = Number(f) || 0.75; return n >= 1 ? `${n.toLocaleString("fr-FR")} L` : `${Math.round(n * 1000) / 10} cl`; };
 
-function toast(msg, action) {
+// Toast avec une ou plusieurs actions ({ label, fn }).
+function toast(msg, ...actions) {
+  actions = actions.filter(Boolean);
   const t = $("#toast");
-  t.innerHTML = esc(msg) + (action ? `<button>${esc(action.label)}</button>` : "");
+  t.innerHTML = esc(msg) + actions.map((a, i) => `<button data-i="${i}">${esc(a.label)}</button>`).join("");
   t.hidden = false;
-  if (action) t.querySelector("button").onclick = () => { action.fn(); t.hidden = true; };
+  t.querySelectorAll("button").forEach((b) => (b.onclick = () => { actions[b.dataset.i].fn(); t.hidden = true; }));
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => (t.hidden = true), action ? 6000 : 2600);
+  toast.t = setTimeout(() => (t.hidden = true), actions.length ? 7000 : 2600);
 }
 
 // ------------------------------------------------------------------ opérations cave
@@ -112,21 +135,26 @@ function logMove(wine, delta, reason) {
   state.history.unshift({ id: uid(), at: new Date().toISOString(), wineId: wine.id, label: `${wineTitle(wine)} ${wine.vintage || ""}`.trim(), delta, reason });
   state.history = state.history.slice(0, 1000);
 }
-function changeQty(id, delta, reason = delta > 0 ? "Entrée" : "Sortie") {
+function changeQty(id, delta, reason = delta > 0 ? "Entrée" : "Sortie", slot = null) {
   const w = state.wines.find((x) => x.id === id);
   if (!w) return;
-  const before = w.quantity || 0;
+  const before = w.quantity || 0, slotsBefore = slotsOf(w).slice();
   w.quantity = Math.max(0, before + delta);
   if (w.quantity === before) return;
+  if (slot && delta < 0) w.slots = slotsOf(w).filter((s) => s !== slot);
+  trimSlots(w);
   logMove(w, w.quantity - before, reason);
   commit();
-  if (delta < 0) toast(`${wineTitle(w)} : il en reste ${w.quantity}`, { label: "Annuler", fn: () => changeQty(id, before - w.quantity, "Annulation") });
+  if (delta < 0) toast(`${wineTitle(w)} : il en reste ${w.quantity}`,
+    { label: "Annuler", fn: () => { const x = state.wines.find((y) => y.id === id); if (!x) return; x.slots = slotsBefore; changeQty(id, before - x.quantity, "Annulation"); } },
+    { label: "Noter", fn: () => openTasting(id) });
 }
 function upsertWine(data, fromScan = false) {
   const existing = data.id && state.wines.find((w) => w.id === data.id);
   if (existing) {
     const diff = (data.quantity || 0) - (existing.quantity || 0);
     Object.assign(existing, data, { updatedAt: new Date().toISOString() });
+    trimSlots(existing);
     if (diff) logMove(existing, diff, "Correction");
   } else {
     const w = { ...data, id: uid(), addedAt: new Date().toISOString() };
@@ -159,6 +187,11 @@ function render() {
   if (v === "garde") renderGarde();
   if (v === "valeur") renderValue();
   if (v === "historique") renderHistory();
+  if (v === "plan") renderPlan();
+  if (v === "achats") renderAchats();
+  if (v === "guide") renderGuide();
+  if (v === "reglages") renderCellarSettings();
+  if ($("#detailDialog").open && detailId) renderDetail();
 }
 function currentView() { return $(".tabs button.active").dataset.view; }
 
@@ -178,34 +211,36 @@ function fillFilters() {
   $("#appList").innerHTML = KNOWN_APPELLATIONS.map((a) => `<option value="${esc(a)}">`).join("");
 }
 function refreshRegionFilter() {
+  const opts = (vals, cur, all) => `<option value="">${all}</option>` + vals.map((r) => `<option ${r === cur ? "selected" : ""}>${esc(r)}</option>`).join("");
   const regions = [...new Set(state.wines.map((w) => w.region).filter(Boolean))].sort();
-  const cur = $("#fRegion").value;
-  $("#fRegion").innerHTML = `<option value="">Toutes régions</option>` + regions.map((r) => `<option ${r === cur ? "selected" : ""}>${esc(r)}</option>`).join("");
+  $("#fRegion").innerHTML = opts(regions, $("#fRegion").value, "Toutes régions");
   $("#regionList").innerHTML = regions.map((r) => `<option value="${esc(r)}">`).join("");
+  const cellars = cellarsAll();
+  $("#fCellar").hidden = !cellars.length;
+  $("#fCellar").innerHTML = opts(cellars, $("#fCellar").value, "Toutes les caves");
+  $("#cellarListDl").innerHTML = cellars.map((r) => `<option value="${esc(r)}">`).join("");
+  const tags = [...new Set(state.wines.flatMap(tagsOf))].sort((a, b) => a.localeCompare(b, "fr"));
+  $("#fTag").innerHTML = opts(tags, $("#fTag").value, "Tous les tags");
+  $("#tagList").innerHTML = tags.map((r) => `<option value="${esc(r)}">`).join("");
+  $("#supplierList").innerHTML = [...new Set(state.wines.map((w) => w.supplier).filter(Boolean))].map((r) => `<option value="${esc(r)}">`).join("");
 }
 
 function renderList() {
   refreshRegionFilter();
   const q = $("#q").value.trim().toLowerCase();
-  const fc = $("#fColor").value, fs = $("#fStatus").value, fr = $("#fRegion").value;
-  const showEmpty = $("#showEmpty").checked;
-  let list = state.wines.filter((w) => {
-    if (!showEmpty && !(w.quantity > 0)) return false;
-    if (fc && w.color !== fc) return false;
-    if (fr && w.region !== fr) return false;
-    const st = statusOf(w);
-    if (fs && !(st === fs || (fs === "soon" && st === "past"))) return false;
-    if (q && ![w.name, w.domaine, w.appellation, w.region, w.vintage, w.location, w.grapes, w.notes].join(" ").toLowerCase().includes(q)) return false;
-    return true;
-  });
+  let list = filteredWines(q);
   const sorters = {
     status: (a, b) => STATUS[statusOf(a)].rank - STATUS[statusOf(b)].rank || (gardeWindow(a)?.to || 9999) - (gardeWindow(b)?.to || 9999),
     name: (a, b) => wineTitle(a).localeCompare(wineTitle(b), "fr"),
     vintage: (a, b) => (a.vintage || 0) - (b.vintage || 0),
     value: (a, b) => unitValue(b) * b.quantity - unitValue(a) * a.quantity,
     added: (a, b) => (b.addedAt || "").localeCompare(a.addedAt || ""),
+    rating: (a, b) => ratingOf(b) - ratingOf(a) || wineTitle(a).localeCompare(wineTitle(b), "fr"),
   };
   list.sort(sorters[$("#sort").value]);
+  shownList = list;
+  const nb = list.reduce((a, w) => a + (w.quantity || 0), 0);
+  $("#listCount").textContent = state.wines.length ? `${list.length} référence${list.length > 1 ? "s" : ""} · ${nb} bouteille${nb > 1 ? "s" : ""}` : "";
   const el = $("#wineList");
   el.className = "wine-list " + (state.settings.density === "compact" ? "compact" : "");
   if (!state.wines.length) {
@@ -214,6 +249,34 @@ function renderList() {
   }
   if (!list.length) { el.innerHTML = `<div class="empty-state">Aucun vin ne correspond aux filtres.</div>`; return; }
   el.innerHTML = list.map(wineCard).join("");
+}
+
+let shownList = [];
+function filteredWines(q = $("#q").value.trim().toLowerCase()) {
+  const fc = $("#fColor").value, fs = $("#fStatus").value, fr = $("#fRegion").value, fcel = $("#fCellar").value, ft = $("#fTag").value;
+  const y1 = Number($("#fYearMin").value) || 0, y2 = Number($("#fYearMax").value) || 0, pmax = Number($("#fPriceMax").value) || 0, fra = $("#fRating").value;
+  const fav = $("#fFav").checked, unplaced = $("#fUnplaced").checked, showEmpty = $("#showEmpty").checked;
+  const words = q.split(/\s+/).filter(Boolean);
+  return state.wines.filter((w) => {
+    if (!showEmpty && !(w.quantity > 0)) return false;
+    if (fc && w.color !== fc) return false;
+    if (fr && w.region !== fr) return false;
+    if (fcel && w.cellar !== fcel) return false;
+    if (ft && !tagsOf(w).includes(ft)) return false;
+    if (y1 && !(Number(w.vintage) >= y1)) return false;
+    if (y2 && !(Number(w.vintage) && Number(w.vintage) <= y2)) return false;
+    if (pmax && unitValue(w) > pmax) return false;
+    if (fra === "none" ? ratingOf(w) > 0 : fra && ratingOf(w) < Number(fra)) return false;
+    if (fav && !w.favorite) return false;
+    if (unplaced && slotsOf(w).length >= (w.quantity || 0)) return false;
+    const st = statusOf(w);
+    if (fs && !(st === fs || (fs === "soon" && st === "past"))) return false;
+    if (words.length) {
+      const hay = [w.name, w.domaine, w.appellation, w.region, w.country, w.vintage, w.location, w.cellar, w.grapes, w.notes, w.tags, w.supplier, w.critics, ...slotsOf(w).map(slotLabel)].join(" ").toLowerCase();
+      if (!words.every((x) => hay.includes(x))) return false;
+    }
+    return true;
+  });
 }
 
 function wineCard(w) {
@@ -225,15 +288,17 @@ function wineCard(w) {
     ${thumb}
     <div class="body">
       <div>
-        <div class="title"><span class="dot" style="background:${c.dot}"></span>${esc(wineTitle(w))} ${w.vintage ? `<span class="muted">${w.vintage}</span>` : ""}</div>
-        <div class="meta">${esc([w.appellation, w.region].filter(Boolean).join(" · ") || c.label)}${w.location ? ` · 📍 ${esc(w.location)}` : ""}</div>
+        <div class="title" data-act="open"><span class="dot" style="background:${c.dot}"></span>${w.favorite ? `<span class="fav" title="Favori">★</span>` : ""}${esc(wineTitle(w))} ${w.vintage ? `<span class="muted">${w.vintage}</span>` : ""}</div>
+        <div class="meta">${esc([w.appellation, w.region].filter(Boolean).join(" · ") || c.label)}${w.cellar ? ` · 🏠 ${esc(w.cellar)}` : ""}${w.location ? ` · 📍 ${esc(w.location)}` : ""}${slotsOf(w).length ? ` · 🗄 ${slotsOf(w).length}/${w.quantity || 0} rangée${slotsOf(w).length > 1 ? "s" : ""}` : ""}</div>
       </div>
       <div class="tags">
         <span class="tag ${STATUS[st].cls}">${STATUS[st].label}</span>
         ${win ? `<span class="tag" title="${win.estimated ? "Estimé automatiquement" : "Saisi"}">${win.from}–${win.to}${win.estimated ? " ~" : ""}</span>` : ""}
         <span class="tag">${temp(c.service[0])}–${temp(c.service[1])}</span>
         ${unitValue(w) ? `<span class="tag">${money(unitValue(w))}</span>` : ""}
-        ${Number(w.format) && Number(w.format) !== 0.75 ? `<span class="tag">${Number(w.format) * 100} cl</span>` : ""}
+        ${Number(w.format) && Number(w.format) !== 0.75 ? `<span class="tag">${formatLabel(w.format)}</span>` : ""}
+        ${ratingOf(w) ? `<span class="tag stars-tag" title="Note moyenne de vos dégustations">${starStr(ratingOf(w))}</span>` : ""}
+        ${tagsOf(w).map((t) => `<span class="tag tag-user">#${esc(t)}</span>`).join("")}
       </div>
       <div class="foot">
         <div class="qty">
@@ -242,6 +307,7 @@ function wineCard(w) {
           <button class="btn sm" data-act="inc" title="Ajouter une bouteille">+</button>
         </div>
         <div class="actions">
+          <button class="icon-btn" data-act="taste" title="Noter une dégustation">✍</button>
           <button class="icon-btn" data-act="pair" title="Accords pour ce vin">🍽</button>
           <button class="icon-btn" data-act="edit" title="Modifier">✎</button>
           <button class="icon-btn" data-act="del" title="Supprimer">🗑</button>
@@ -261,13 +327,25 @@ $("#wineList").addEventListener("click", (e) => {
   if (act === "edit") openWineForm(state.wines.find((w) => w.id === id));
   if (act === "del") deleteWine(id);
   if (act === "scan") openScan("in");
+  if (act === "open") openDetail(id);
+  if (act === "taste") openTasting(id);
   if (act === "pair") {
     const w = state.wines.find((x) => x.id === id);
     showView("accords");
     $("#pairResults").innerHTML = `<div class="advice">${esc(wineTitle(w))} (${COLORS[w.color]?.label}) : ${esc(dishesFor(w))}</div>`;
   }
 });
-["#q", "#fColor", "#fStatus", "#fRegion", "#sort", "#showEmpty"].forEach((s) => $(s).addEventListener("input", renderList));
+$("#wineList").addEventListener("click", (e) => {
+  if (e.target.closest("button, a, input")) return;
+  const card = e.target.closest(".wine[data-id]");
+  if (card && !e.target.closest("[data-act]")) openDetail(card.dataset.id);
+});
+["#q", "#fColor", "#fStatus", "#fRegion", "#fCellar", "#fTag", "#fYearMin", "#fYearMax", "#fPriceMax", "#fRating", "#fFav", "#fUnplaced", "#sort", "#showEmpty"].forEach((s) => $(s).addEventListener("input", renderList));
+$("#btnMoreFilters").onclick = () => { const m = $("#moreFilters"); m.hidden = !m.hidden; $("#btnMoreFilters").setAttribute("aria-expanded", String(!m.hidden)); };
+$("#btnClearFilters").onclick = () => {
+  ["#q", "#fColor", "#fStatus", "#fRegion", "#fCellar", "#fTag", "#fYearMin", "#fYearMax", "#fPriceMax", "#fRating"].forEach((s) => ($(s).value = ""));
+  $("#fFav").checked = $("#fUnplaced").checked = false; renderList();
+};
 
 function dishesFor(w) {
   const hay = [w.appellation, w.region, w.grapes, w.name].join(" ");
@@ -296,9 +374,14 @@ function openWineForm(w = null, prefill = {}) {
   editing = w;
   const f = $("#wineForm");
   f.reset();
-  const data = { quantity: 1, format: "0.75", color: "rouge", ...(w || {}), ...prefill };
-  for (const el of f.elements) if (el.name && data[el.name] != null) el.value = data[el.name];
-  f.dataset.photo = data.photo || "";
+  const data = { quantity: 1, format: "0.75", color: "rouge", cellar: !w && $("#fCellar").value ? $("#fCellar").value : "", ...(w || {}), ...prefill };
+  for (const el of f.elements) {
+    if (!el.name || data[el.name] == null) continue;
+    if (el.type === "checkbox") el.checked = !!data[el.name];
+    else if (el.tagName === "SELECT" && el.name === "format" && ![...el.options].some((o) => o.value === String(data.format))) el.add(new Option(formatLabel(data.format), data.format)), (el.value = data.format);
+    else el.value = data[el.name];
+  }
+  setFormPhoto(data.photo || "");
   $("#wineFormTitle").textContent = w ? "Modifier le vin" : "Ajouter un vin";
   updateGardeHint();
   wineDialog.showModal();
@@ -306,9 +389,23 @@ function openWineForm(w = null, prefill = {}) {
 function formData() {
   const fd = Object.fromEntries(new FormData($("#wineForm")));
   for (const k of ["vintage", "quantity", "price", "value", "drinkFrom", "drinkTo"]) fd[k] = fd[k] === "" ? "" : Number(fd[k]);
+  fd.favorite = $("#wineForm").favorite.checked;
+  fd.cellar = (fd.cellar || "").trim();
+  fd.tags = tagsOfStr(fd.tags);
   if (!fd.region && fd.appellation) fd.region = regionFor(fd.appellation);
   return fd;
 }
+const tagsOfStr = (s) => [...new Set(String(s || "").split(",").map((t) => t.trim()).filter(Boolean))].join(", ");
+function setFormPhoto(src) {
+  $("#wineForm").dataset.photo = src;
+  $("#formPhoto").src = src || ""; $("#formPhoto").hidden = !src; $("#formPhotoDel").hidden = !src;
+}
+$("#formPhotoInput").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { const img = await fileToImage(f); setFormPhoto(thumbnail(img, 320)); } catch { toast("Photo illisible"); }
+  e.target.value = "";
+};
+$("#formPhotoDel").onclick = () => setFormPhoto("");
 function updateGardeHint() {
   const fd = formData();
   const w = gardeWindow({ ...fd, drinkFrom: "", drinkTo: "" });
@@ -355,12 +452,35 @@ function openScan(mode) {
   $("#scanProgress").style.width = "0";
   scanDialog.showModal();
 }
-scanDialog.addEventListener("close", () => { stopCamera(); $("#btnShot").disabled = true; });
+scanDialog.addEventListener("close", () => { stopCamera(); stopQrLoop(); $("#btnShot").disabled = true; });
+// QR Cuvo : reconnu en direct quand la caméra tourne, ou sur la photo avant l'OCR.
+let qrLoop = null;
+function stopQrLoop() { clearInterval(qrLoop); qrLoop = null; }
+function startQrLoop() {
+  stopQrLoop();
+  let busy = false;
+  qrLoop = setInterval(async () => {
+    const v = $("#scanVideo");
+    if (busy || !v.videoWidth) return;
+    busy = true;
+    try { const t = await readQr(v); if (t && handleQr(t)) { stopCamera(); stopQrLoop(); } } catch {}
+    busy = false;
+  }, 450);
+}
+function handleQr(text) {
+  const id = wineIdFrom(text);
+  const w = id && state.wines.find((x) => x.id === id);
+  if (!w) return false;
+  scanDialog.close();
+  if (scanMode === "out") changeQty(w.id, -1, "Sortie (QR)");
+  else openDetail(w.id);
+  return true;
+}
 $("#scanMode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) openScan(b.dataset.mode); });
 $("#btnScanIn").onclick = () => openScan("in");
 $("#btnScanOut").onclick = () => openScan("out");
 $("#btnCam").onclick = async () => {
-  try { await startCamera($("#scanVideo")); $("#btnShot").disabled = false; $("#scanVideo").hidden = false; $("#scanPreview").hidden = true; }
+  try { await startCamera($("#scanVideo")); $("#btnShot").disabled = false; $("#scanVideo").hidden = false; $("#scanPreview").hidden = true; startQrLoop(); }
   catch (e) { $("#scanStatus").textContent = "Caméra indisponible (" + e.message + "). Utilisez « Choisir une photo »."; }
 };
 $("#btnShot").onclick = async () => {
@@ -368,7 +488,7 @@ $("#btnShot").onclick = async () => {
   const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
   c.getContext("2d").drawImage(v, 0, 0);
   $("#scanPreview").src = c.toDataURL("image/jpeg", 0.9); $("#scanPreview").hidden = false; v.hidden = true;
-  stopCamera(); $("#btnShot").disabled = true;
+  stopCamera(); stopQrLoop(); $("#btnShot").disabled = true;
   await runScan(c);
 };
 $("#scanFile").onchange = async (e) => {
@@ -382,6 +502,7 @@ $("#scanFile").onchange = async (e) => {
 
 async function runScan(source) {
   const status = $("#scanStatus"), bar = $("#scanProgress");
+  try { const t = await readQr(source); if (t && handleQr(t)) return; } catch {}
   status.textContent = "Lecture de l'étiquette (le premier scan télécharge le moteur OCR)…";
   let res;
   try {
@@ -534,15 +655,33 @@ function renderValue() {
     [missing, "références sans prix"],
   ].map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
 
-  const group = (key, label) => {
+  // Regroupement : une clé (ou plusieurs, ex. cépages) par vin ; tri par valeur, ou par clé (millésimes).
+  const group = (key, label = (k) => k, { byKey = false, limit = 12 } = {}) => {
     const g = {};
-    live.forEach((w) => { const k = key(w) || "Autre"; g[k] = g[k] || { n: 0, v: 0 }; g[k].n += w.quantity; g[k].v += w.quantity * unitValue(w); });
-    const max = Math.max(1, ...Object.values(g).map((x) => x.v));
-    return Object.entries(g).sort((a, b) => b[1].v - a[1].v).map(([k, x]) =>
-      `<div class="bar"><span>${esc(label(k))}</span><div class="fill" style="width:${(x.v / max) * 100}%"></div><span class="muted">${x.n} bt · ${money(x.v)}</span></div>`).join("") || `<p class="muted">—</p>`;
+    live.forEach((w) => {
+      const ks = [].concat(key(w) || "Autre");
+      ks.forEach((k) => { g[k] = g[k] || { n: 0, v: 0 }; g[k].n += w.quantity; g[k].v += (w.quantity * unitValue(w)) / ks.length; });
+    });
+    const useN = Object.values(g).every((x) => !x.v);
+    const max = Math.max(1, ...Object.values(g).map((x) => (useN ? x.n : x.v)));
+    let rows = Object.entries(g).sort(byKey ? (a, b) => String(b[0]).localeCompare(String(a[0])) : (a, b) => b[1].v - a[1].v || b[1].n - a[1].n);
+    const more = rows.length - limit;
+    if (more > 0) rows = rows.slice(0, limit);
+    return rows.map(([k, x]) =>
+      `<div class="bar"><span title="${esc(label(k))}">${esc(label(k))}</span><div class="fill" style="width:${((useN ? x.n : x.v) / max) * 100}%"></div><span class="muted">${x.n} bt${x.v ? " · " + money(x.v) : ""}</span></div>`).join("") + (more > 0 ? `<p class="muted small">… et ${more} autre${more > 1 ? "s" : ""}</p>` : "") || `<p class="muted">—</p>`;
   };
   $("#byColor").innerHTML = group((w) => w.color, (k) => COLORS[k]?.label || k);
-  $("#byRegion").innerHTML = group((w) => w.region, (k) => k);
+  $("#byRegion").innerHTML = group((w) => w.region);
+  $("#byAppellation").innerHTML = group((w) => w.appellation);
+  $("#byVintage").innerHTML = group((w) => (w.vintage ? String(w.vintage) : "Sans millésime"), undefined, { byKey: true, limit: 20 });
+  $("#byGrape").innerHTML = group((w) => { const g = String(w.grapes || "").split(/[,/;]| et /).map((x) => x.trim().replace(/^\w/, (c) => c.toUpperCase())).filter(Boolean); return g.length ? g : "Non renseigné"; });
+  $("#byFormat").innerHTML = group((w) => String(Number(w.format) || 0.75), (k) => formatLabel(k));
+  $("#byStatus").innerHTML = group((w) => statusOf(w), (k) => STATUS[k]?.label || k);
+  $("#byCellarCard").hidden = !cellarsAll().length;
+  $("#byCellar").innerHTML = group((w) => w.cellar || "(sans cave)");
+  renderTimeline();
+  renderDrinks();
+  renderMap(live);
 
   const rows = live.slice().sort((a, b) => wineTitle(a).localeCompare(wineTitle(b), "fr"));
   $("#invTable").innerHTML = `<thead><tr><th>Vin</th><th>Millésime</th><th>Appellation</th><th>Emplacement</th><th class="num">Qté</th><th class="num">Achat unit.</th><th class="num">Valeur unit.</th><th class="num">Valeur assurée</th></tr></thead>
@@ -566,12 +705,16 @@ function download(blob, name) {
 }
 
 // ------------------------------------------------------------------ historique
+const histRow = (h) => `<div class="h-item"><span class="d">${new Date(h.at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</span>
+    <span class="${h.delta > 0 ? "h-in" : "h-out"}">${h.delta > 0 ? "+" : ""}${h.delta}</span><span>${esc(h.label)}</span><span class="muted">${esc(h.reason)}</span></div>`;
 function renderHistory() {
   const el = $("#historyList");
   if (!state.history.length) { el.innerHTML = `<p class="muted">Aucun mouvement pour l'instant.</p>`; return; }
-  el.innerHTML = state.history.slice(0, 300).map((h) => `<div class="h-item"><span class="d">${new Date(h.at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</span>
-    <span class="${h.delta > 0 ? "h-in" : "h-out"}">${h.delta > 0 ? "+" : ""}${h.delta}</span><span>${esc(h.label)}</span><span class="muted">${esc(h.reason)}</span></div>`).join("");
+  const q = $("#histQ").value.trim().toLowerCase(), t = $("#histType").value;
+  const list = state.history.filter((h) => (!t || (t === "in" ? h.delta > 0 : h.delta < 0)) && (!q || `${h.label} ${h.reason}`.toLowerCase().includes(q)));
+  el.innerHTML = list.slice(0, 300).map(histRow).join("") || `<p class="muted">Aucun mouvement ne correspond.</p>`;
 }
+["#histQ", "#histType"].forEach((s) => $(s).addEventListener("input", renderHistory));
 
 // ------------------------------------------------------------------ réglages
 const SETTING_INPUTS = {
@@ -650,7 +793,7 @@ function importJson(txt) {
   try {
     const j = JSON.parse(txt);
     if (!Array.isArray(j.wines)) throw new Error("format inconnu");
-    state.wines = j.wines; state.history = j.history || [];
+    state.wines = j.wines; state.lists = j.lists || []; state.history = j.history || [];
     state.settings = { ...state.settings, ...(j.settings || {}), openaiKey: state.settings.openaiKey };
     refreshSettingInputs(); applySettings(); commit(); toast(`${j.wines.length} références importées`);
   } catch (e) { toast("Import impossible : " + e.message); }
@@ -658,7 +801,7 @@ function importJson(txt) {
 $("#btnExport").onclick = () => download(new Blob([JSON.stringify(exportPayload(), null, 2)], { type: "application/json" }), "cave.json");
 $("#btnReset").onclick = () => {
   const backup = JSON.stringify(state);
-  state.wines = []; state.history = []; commit();
+  state.wines = []; state.lists = []; state.history = []; commit();
   toast("Cave effacée", { label: "Annuler", fn: () => { const d = state.deleted; state = JSON.parse(backup); state.deleted = d; commit(); } });
 };
 
@@ -666,7 +809,7 @@ $("#btnReset").onclick = () => {
 let sync = loadSyncCfg();
 let syncRun = null, syncAgain = false, syncTimer = null;
 const syncReady = () => !!(sync.token && sync.gistId);
-const syncPayload = () => ({ app: "cuvo", version: 2, updatedAt: state.updatedAt, wines: state.wines, history: state.history, deleted: state.deleted, settings: sharedSettings(), settingsUpdatedAt: state.settingsUpdatedAt });
+const syncPayload = () => ({ app: "cuvo", version: 2, updatedAt: state.updatedAt, wines: state.wines, lists: state.lists, history: state.history, deleted: state.deleted, settings: sharedSettings(), settingsUpdatedAt: state.settingsUpdatedAt });
 
 function scheduleSync(delay = 1500) {
   if (!syncReady()) return;
@@ -675,7 +818,7 @@ function scheduleSync(delay = 1500) {
   syncTimer = setTimeout(() => syncNow(), delay);
 }
 function applyMerged(m) {
-  state.wines = m.wines; state.history = m.history; state.deleted = m.deleted;
+  state.wines = m.wines; state.lists = m.lists || state.lists; state.history = m.history; state.deleted = m.deleted;
   if (m.settingsUpdatedAt !== state.settingsUpdatedAt) {
     for (const k of SYNCED_SETTINGS) if (m.settings[k] !== undefined) state.settings[k] = m.settings[k];
     state.settingsUpdatedAt = m.settingsUpdatedAt;
@@ -771,6 +914,515 @@ $("#btnSyncOff").onclick = () => {
   toast("Synchro désactivée sur cet appareil (la cave locale est conservée)");
 };
 
+// ------------------------------------------------------------------ graphiques (évolution, consommation, carte)
+function lineChart(points, fmtV) {
+  if (points.length < 2) return `<p class="muted small">L'historique est encore trop court : la courbe apparaîtra au fil des mois.</p>`;
+  const W = 600, H = 180, P = 28;
+  const maxN = Math.max(1, ...points.map((p) => p.n)), maxV = Math.max(1, ...points.map((p) => p.v));
+  const x = (i) => P + (i * (W - 2 * P)) / (points.length - 1);
+  const yN = (n) => H - P - (n / maxN) * (H - 2 * P), yV = (v) => H - P - (v / maxV) * (H - 2 * P);
+  const line = (f) => points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${f(p).toFixed(1)}`).join("");
+  const step = Math.ceil(points.length / 8);
+  const labels = points.map((p, i) => (i % step === 0 || i === points.length - 1 ? `<text x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(p.label)}</text>` : "")).join("");
+  const last = points[points.length - 1];
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Évolution de la cave">
+    <path d="${line((p) => yV(p.v))}" class="l-value"/><path d="${line((p) => yN(p.n))}" class="l-count"/>${labels}
+    <text x="${W - P}" y="14" text-anchor="end" class="l-value-t">${fmtV(last.v)}</text><text x="${P}" y="14" class="l-count-t">${last.n} bt</text></svg>
+    <div class="legend small"><span><i class="sw sw-count"></i>Bouteilles</span><span><i class="sw sw-value"></i>Valeur</span></div>`;
+}
+function renderTimeline() { $("#timeline").innerHTML = lineChart(timeline(state.wines, state.history, unitValue), money); }
+function renderDrinks() {
+  const c = consumption(state.history);
+  const data = monthlyDrinks(state.history);
+  const max = Math.max(1, ...data.map((d) => d.n));
+  $("#drinkSummary").textContent = c.drunk ? `${c.drunk} bouteille${c.drunk > 1 ? "s" : ""} bue${c.drunk > 1 ? "s" : ""} sur ${Math.round(c.months)} mois, soit ${c.perMonth.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} par mois.` : "Aucune sortie enregistrée sur les 12 derniers mois.";
+  $("#drinkChart").innerHTML = `<div class="vbars">${data.map((d) => `<div class="vbar" title="${d.label} : ${d.n}"><div style="height:${(d.n / max) * 100}%"></div><span>${d.label}</span></div>`).join("")}</div>`;
+}
+function renderMap(live) {
+  const g = {};
+  live.forEach((w) => { const r = w.region || "Autre"; g[r] = g[r] || { n: 0 }; g[r].n += w.quantity; });
+  $("#map").innerHTML = mapSvg(g);
+  const others = Object.entries(g).filter(([r]) => !REGIONS[r]?.ll).sort((a, b) => b[1].n - a[1].n);
+  $("#mapOther").innerHTML = others.length ? `<p class="muted small">Hors carte :</p>` + others.map(([r, x]) => `<button class="chip" data-region="${esc(r)}">${esc(r)} · ${x.n}</button>`).join("") : "";
+}
+const goRegion = (r) => { if (!r || r === "Autre") return; $("#fRegion").value = r; showView("cave"); };
+$("#map").addEventListener("click", (e) => goRegion(e.target.closest("[data-region]")?.dataset.region));
+$("#mapOther").addEventListener("click", (e) => goRegion(e.target.closest("[data-region]")?.dataset.region));
+
+// ------------------------------------------------------------------ fiche détaillée
+let detailId = null;
+function openDetail(id) {
+  if (!state.wines.some((w) => w.id === id)) return toast("Ce vin n'est plus dans la cave");
+  detailId = id;
+  renderDetail();
+  if (!$("#detailDialog").open) $("#detailDialog").showModal();
+}
+$("#detailDialog").addEventListener("close", () => { detailId = null; if (location.hash.startsWith("#vin=")) history.replaceState(null, "", location.pathname + location.search); });
+function renderDetail() {
+  const w = state.wines.find((x) => x.id === detailId);
+  if (!w) { $("#detailDialog").close(); return; }
+  const c = COLORS[w.color] || COLORS.rouge, st = statusOf(w), win = gardeWindow(w), y = year();
+  $("#dTitle").innerHTML = `<span class="dot" style="background:${c.dot}"></span> ${esc(wineTitle(w))} ${w.vintage || ""}`;
+  const field = (label, v) => (v !== "" && v != null ? `<div><span class="muted">${label}</span><b>${v}</b></div>` : "");
+  const phases = win ? (() => {
+    const span = win.to - win.from + 1 || 1, pc = (v) => Math.max(0, Math.min(100, ((v - win.from) / span) * 100));
+    return `<div class="phases" title="Jeunesse, maturité, apogée, déclin">
+      <div class="ph ph-young" style="width:${pc(win.peakFrom)}%"><span>Maturité</span></div><div class="ph ph-peak" style="width:${pc(win.peakTo + 1) - pc(win.peakFrom)}%"><span>Apogée</span></div><div class="ph ph-late" style="width:${100 - pc(win.peakTo + 1)}%"><span>Déclin</span></div>
+      ${y >= win.from && y <= win.to ? `<div class="ph-now" style="left:${pc(y + new Date().getMonth() / 12)}%"></div>` : ""}</div>
+      <div class="muted small">${y < win.from ? `Jeunesse : à attendre jusqu'en ${win.from}` : y > win.to ? "Au-delà de la fenêtre estimée : à goûter sans tarder" : `Buvable ${win.from}–${win.to}, apogée ${win.peakFrom}–${win.peakTo}`}${win.estimated ? " (estimation)" : ""}.</div>`;
+  })() : "";
+  const ts = tastingsOf(w).slice().sort((a, b) => (b.date || b.at).localeCompare(a.date || a.at));
+  const moves = state.history.filter((h) => h.wineId === w.id).slice(0, 30);
+  const lists = state.lists.filter((x) => x.wineId === w.id && !x.done);
+  const priceQuery = encodeURIComponent([w.domaine, w.name !== w.domaine ? w.name : "", w.vintage, "prix"].filter(Boolean).join(" "));
+  $("#dBody").innerHTML = `
+    <div class="detail-top">
+      ${w.photo ? `<img class="detail-photo" src="${w.photo}" alt="">` : ""}
+      <div class="detail-main">
+        <div class="tags"><span class="tag ${STATUS[st].cls}">${STATUS[st].label}</span>${w.favorite ? `<span class="tag fav-tag">★ Favori</span>` : ""}${ratingOf(w) ? `<span class="tag stars-tag">${starStr(ratingOf(w))} (${ratingOf(w).toLocaleString("fr-FR", { maximumFractionDigits: 1 })})</span>` : ""}${tagsOf(w).map((t) => `<span class="tag tag-user">#${esc(t)}</span>`).join("")}</div>
+        ${phases}
+        <div class="qty big-qty"><button class="btn sm" data-d="dec">−</button><b>${w.quantity || 0}</b><button class="btn sm" data-d="inc">+</button><span class="muted small">en cave · servir ${temp(c.service[0])}–${temp(c.service[1])}</span></div>
+      </div>
+    </div>
+    <div class="fields">
+      ${field("Domaine", esc(w.domaine))}${field("Cuvée", w.name !== w.domaine ? esc(w.name) : "")}${field("Appellation", esc(w.appellation))}${field("Région", esc([w.region, w.country].filter(Boolean).join(", ")))}
+      ${field("Couleur", c.label)}${field("Cépages", esc(w.grapes))}${field("Alcool", w.alcohol ? esc(w.alcohol) + " %" : "")}${field("Format", formatLabel(w.format))}
+      ${field("Cave", esc(w.cellar))}${field("Emplacement", esc(w.location))}${field("Rangement", slotsOf(w).map((s) => esc(slotLabel(s))).join("<br>"))}
+      ${field("Prix d'achat", w.price ? money(w.price) : "")}${field("Valeur", w.value ? money(w.value) : "")}${field("Acheté le", w.purchasedAt ? new Date(w.purchasedAt).toLocaleDateString("fr-FR") : "")}${field("Chez", esc(w.supplier))}${field("Facture", esc(w.invoiceRef))}${field("Critiques", esc(w.critics))}
+    </div>
+    ${w.notes ? `<div class="advice">${esc(w.notes)}</div>` : ""}
+    <div class="btn-row">
+      <button class="btn primary" data-d="taste">✍ Noter une dégustation</button>
+      <button class="btn" data-d="edit">✎ Modifier</button>
+      <button class="btn" data-d="fav">${w.favorite ? "☆ Retirer des favoris" : "★ Favori"}</button>
+      <button class="btn" data-d="plan">🗄 Plan</button>
+      <button class="btn" data-d="qr">🏷 QR</button>
+      <button class="btn" data-d="pair">🍽 Accords</button>
+      <button class="btn" data-d="share">↗ Partager</button>
+      <a class="btn ghost" href="https://www.google.com/search?q=${priceQuery}" target="_blank" rel="noopener">🔎 Prix en ligne</a>
+    </div>
+    <div class="btn-row"><span class="muted small">Ajouter à une liste :</span>${Object.entries(LIST_KINDS).map(([k, l]) => `<button class="btn sm ghost" data-list="${k}">${l}</button>`).join("")}${lists.length ? `<span class="muted small">Déjà dans : ${lists.map((x) => listName(x.list)).join(", ")}</span>` : ""}</div>
+    <h3>Dégustations</h3>
+    ${ts.length ? ts.map((t) => `<div class="tasting"><div class="row-between"><b>${starStr(t.rating)}</b><span class="muted small">${new Date(t.date || t.at).toLocaleDateString("fr-FR")}${t.occasion ? " · " + esc(t.occasion) : ""} <button class="icon-btn" data-tdel="${t.id}" title="Supprimer">🗑</button></span></div>${t.note ? `<div>${esc(t.note)}</div>` : ""}</div>`).join("") : `<p class="muted small">Pas encore de dégustation notée.</p>`}
+    <h3>Mouvements</h3>
+    ${moves.length ? moves.map(histRow).join("") : `<p class="muted small">Aucun mouvement.</p>`}`;
+}
+$("#dBody").addEventListener("click", (e) => {
+  const w = state.wines.find((x) => x.id === detailId); if (!w) return;
+  const b = e.target.closest("[data-d],[data-list],[data-tdel]"); if (!b) return;
+  const d = b.dataset.d;
+  if (d === "inc") changeQty(w.id, +1);
+  if (d === "dec") changeQty(w.id, -1);
+  if (d === "taste") openTasting(w.id);
+  if (d === "edit") { $("#detailDialog").close(); openWineForm(w); }
+  if (d === "fav") { w.favorite = !w.favorite; commit(); }
+  if (d === "plan") { $("#detailDialog").close(); $("#planFind").value = ""; planHighlight = w.id; if (w.cellar) $("#planCellar").value = w.cellar; showView("plan"); }
+  if (d === "qr") printQr([w]);
+  if (d === "pair") { $("#detailDialog").close(); showView("accords"); $("#pairResults").innerHTML = `<div class="advice">${esc(wineTitle(w))} (${COLORS[w.color]?.label}) : ${esc(dishesFor(w))}</div>`; }
+  if (d === "share") shareText(`${wineTitle(w)} ${w.vintage || ""}`.trim(), wineShareText(w));
+  if (b.dataset.list) { addListItem(b.dataset.list, `${wineTitle(w)} ${w.vintage || ""}`.trim(), w.id); toast(`Ajouté à « ${listName(b.dataset.list)} »`); }
+  if (b.dataset.tdel) {
+    const t = (w.tastings || []).find((x) => x.id === b.dataset.tdel);
+    if (t) { t.deleted = true; t.note = ""; commit(); toast("Dégustation supprimée", { label: "Annuler", fn: () => { t.deleted = false; commit(); } }); }
+  }
+});
+function wineShareText(w) {
+  const lines = [`🍷 ${wineTitle(w)} ${w.vintage || ""}`.trim(), [w.appellation, w.region].filter(Boolean).join(", ")];
+  const t = tastingsOf(w).slice(-1)[0];
+  if (t) lines.push(`${starStr(t.rating)} ${t.note || ""}`.trim());
+  return lines.filter(Boolean).join("\n");
+}
+async function shareText(title, text) {
+  try {
+    if (navigator.share) { await navigator.share({ title, text }); return; }
+  } catch (e) { if (e.name === "AbortError") return; }
+  try { await navigator.clipboard.writeText(text); toast("Copié dans le presse-papiers"); }
+  catch { download(new Blob([text], { type: "text/plain" }), "cave.txt"); }
+}
+
+// ------------------------------------------------------------------ dégustations
+let tasteWine = null, tasteRating = 0;
+function openTasting(id) {
+  tasteWine = state.wines.find((w) => w.id === id); if (!tasteWine) return;
+  const f = $("#tasteForm"); f.reset();
+  f.date.value = new Date().toISOString().slice(0, 10);
+  $("#tasteTitle").textContent = `Dégustation : ${wineTitle(tasteWine)} ${tasteWine.vintage || ""}`;
+  setStars(0);
+  $("#tasteDialog").showModal();
+}
+function setStars(r) {
+  tasteRating = r;
+  $("#tasteStars").innerHTML = [1, 2, 3, 4, 5].map((i) => `<button type="button" role="radio" aria-checked="${i === r}" aria-label="${i} sur 5" class="${i <= r ? "on" : ""}" data-r="${i}">★</button>`).join("");
+}
+$("#tasteStars").addEventListener("click", (e) => { const b = e.target.closest("[data-r]"); if (b) setStars(Number(b.dataset.r) === tasteRating ? 0 : Number(b.dataset.r)); });
+$("#tasteForm").addEventListener("submit", () => {
+  const f = $("#tasteForm"), w = state.wines.find((x) => x.id === tasteWine?.id); if (!w) return;
+  w.tastings = [...(w.tastings || []), { id: uid(), at: new Date().toISOString(), date: f.date.value, rating: tasteRating, note: f.note.value.trim(), occasion: f.occasion.value.trim() }];
+  commit(); toast("Dégustation enregistrée");
+});
+
+// ------------------------------------------------------------------ plan de cave (casiers)
+let planHighlight = null, moving = null;
+const planCellars = () => { const c = cellarsAll(); return c.length ? c : [""]; };
+function renderPlan() {
+  const sel = $("#planCellar"), cur = sel.value;
+  const cs = planCellars();
+  sel.innerHTML = cs.map((c) => `<option value="${esc(c)}">${esc(c || state.settings.cellarName)}</option>`).join("");
+  sel.value = cs.includes(cur) ? cur : cs[0];
+  sel.hidden = cs.length < 2;
+  const cellar = sel.value;
+  const racks = (state.settings.racks || []).filter((r) => (r.cellar || "") === cellar || (!cellars().includes(r.cellar || "") && cellar === cs[0]));
+  const occ = new Map();
+  for (const w of state.wines) for (const s of slotsOf(w)) occ.set(s, w);
+  const q = $("#planFind").value.trim().toLowerCase();
+  const hit = (w) => (planHighlight ? w.id === planHighlight : q && [wineTitle(w), w.vintage, w.appellation].join(" ").toLowerCase().includes(q));
+  $("#planMsg").hidden = !moving;
+  if (moving) $("#planMsg").innerHTML = `Déplacement de <b>${esc(wineTitle(moving.wine))}</b> : touchez une case vide. <button class="btn sm ghost" id="cancelMove">Annuler</button>`;
+  const unplaced = state.wines.filter((w) => (!w.cellar || w.cellar === cellar || !cellar) && (w.quantity || 0) > slotsOf(w).length);
+  const nUn = unplaced.reduce((a, w) => a + w.quantity - slotsOf(w).length, 0);
+  $("#planUnplaced").textContent = racks.length ? (nUn ? `${nUn} bouteille${nUn > 1 ? "s" : ""} de cette cave ne ${nUn > 1 ? "sont" : "est"} pas encore rangée${nUn > 1 ? "s" : ""} dans le plan.` : "Toutes les bouteilles de cette cave sont rangées.") : "";
+  $("#racks").innerHTML = racks.length ? racks.map((r) => {
+    let cells = "";
+    for (let i = 0; i < r.rows; i++) for (let j = 0; j < r.cols; j++) {
+      const key = `${r.id}:${i}:${j}`, w = occ.get(key);
+      const col = w ? (COLORS[w.color] || COLORS.rouge).dot : "";
+      cells += w ? `<button class="cell full ${hit(w) ? "hit" : ""}" data-slot="${key}" style="--c:${col}" title="${esc(wineTitle(w))} ${w.vintage || ""}"><span>${w.vintage ? String(w.vintage).slice(-2) : "•"}</span></button>`
+        : `<button class="cell" data-slot="${key}" title="R${i + 1} C${j + 1} : libre"></button>`;
+    }
+    const used = [...occ.keys()].filter((k) => k.startsWith(r.id + ":")).length;
+    return `<div class="card rack"><div class="row-between"><h3>${esc(r.name)}</h3><span class="muted small">${used}/${r.rows * r.cols} <button class="icon-btn" data-rack="${r.id}" title="Modifier le casier">✎</button></span></div>
+      <div class="grid-rack" style="grid-template-columns:repeat(${r.cols}, minmax(16px, 34px))">${cells}</div></div>`;
+  }).join("") : `<div class="card empty-state"><p>Aucun casier pour cette cave. Créez-en un pour voir où se trouve chaque bouteille.</p><button class="btn primary" id="firstRack">＋ Créer un casier</button></div>`;
+}
+const cellars = () => cellarsAll();
+$("#planCellar").onchange = () => { planHighlight = null; renderPlan(); };
+$("#planFind").oninput = () => { planHighlight = null; renderPlan(); };
+$("#view-plan").addEventListener("click", (e) => {
+  if (e.target.closest("#cancelMove")) { moving = null; renderPlan(); return; }
+  if (e.target.closest("#firstRack")) { openRack(); return; }
+  const rk = e.target.closest("[data-rack]"); if (rk) { openRack(rk.dataset.rack); return; }
+  const cell = e.target.closest("[data-slot]"); if (!cell) return;
+  const slot = cell.dataset.slot;
+  const owner = state.wines.find((w) => slotsOf(w).includes(slot));
+  if (moving) {
+    if (owner) return toast("Case occupée : choisissez une case libre");
+    const w = state.wines.find((x) => x.id === moving.wine.id);
+    if (w) { w.slots = slotsOf(w).filter((s) => s !== moving.from).concat(slot); commit(); }
+    moving = null; renderPlan(); return;
+  }
+  openCell(slot, owner);
+});
+function openCell(slot, owner) {
+  $("#cellTitle").textContent = slotLabel(slot);
+  if (owner) {
+    $("#cellBody").innerHTML = `<p><b>${esc(wineTitle(owner))}</b> ${owner.vintage || ""}<br><span class="muted small">${esc(owner.appellation || "")} · ${owner.quantity} en cave · ${STATUS[statusOf(owner)].label}</span></p>
+      <div class="btn-row"><button class="btn primary" data-c="drink">Sortir cette bouteille</button><button class="btn" data-c="move">Déplacer</button><button class="btn" data-c="open">Voir la fiche</button><button class="btn ghost" data-c="free">Libérer la case</button></div>`;
+  } else {
+    const cellar = $("#planCellar").value;
+    const cand = state.wines.filter((w) => (w.quantity || 0) > slotsOf(w).length).sort((a, b) => (a.cellar === cellar ? 0 : 1) - (b.cellar === cellar ? 0 : 1) || wineTitle(a).localeCompare(wineTitle(b), "fr"));
+    $("#cellBody").innerHTML = cand.length ? `<label>Ranger ici <select id="cellWine">${cand.map((w) => `<option value="${w.id}">${esc(wineTitle(w))} ${w.vintage || ""} (${w.quantity - slotsOf(w).length} à ranger)${w.cellar && w.cellar !== cellar ? " · " + esc(w.cellar) : ""}</option>`).join("")}</select></label>
+      <label class="chk"><input type="checkbox" id="cellFill" /> remplir les cases libres suivantes avec toutes ses bouteilles</label>
+      <div class="btn-row end"><button class="btn primary" data-c="place">Ranger</button></div>` : `<p class="muted">Toutes les bouteilles sont déjà rangées. Ajoutez un vin pour remplir cette case.</p><div class="btn-row end"><button class="btn primary" data-c="add">＋ Ajouter un vin</button></div>`;
+  }
+  $("#cellDialog").dataset.slot = slot; $("#cellDialog").dataset.owner = owner?.id || "";
+  $("#cellDialog").showModal();
+}
+$("#cellBody").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-c]"); if (!b) return;
+  const dlg = $("#cellDialog"), slot = dlg.dataset.slot, owner = state.wines.find((w) => w.id === dlg.dataset.owner);
+  const c = b.dataset.c;
+  dlg.close();
+  if (c === "drink" && owner) changeQty(owner.id, -1, "Sortie (plan)", slot);
+  if (c === "free" && owner) { owner.slots = slotsOf(owner).filter((s) => s !== slot); commit(); }
+  if (c === "move" && owner) { moving = { wine: owner, from: slot }; renderPlan(); }
+  if (c === "open" && owner) openDetail(owner.id);
+  if (c === "add") openWineForm(null, { cellar: $("#planCellar").value });
+  if (c === "place") {
+    const w = state.wines.find((x) => x.id === $("#cellWine").value); if (!w) return;
+    const [rid, r0, c0] = slot.split(":"), rack = rackById(rid);
+    const taken = new Set(state.wines.flatMap(slotsOf));
+    let todo = $("#cellFill").checked ? w.quantity - slotsOf(w).length : 1;
+    const add = [];
+    for (let i = Number(r0) * rack.cols + Number(c0); i < rack.rows * rack.cols && todo > 0; i++) {
+      const k = `${rid}:${Math.floor(i / rack.cols)}:${i % rack.cols}`;
+      if (!taken.has(k)) { add.push(k); todo--; }
+    }
+    w.slots = slotsOf(w).concat(add);
+    commit();
+  }
+});
+let rackEditing = null;
+function openRack(id) {
+  rackEditing = id ? rackById(id) : null;
+  const f = $("#rackForm"); f.reset();
+  f.cellar.innerHTML = planCellars().map((c) => `<option value="${esc(c)}">${esc(c || state.settings.cellarName)}</option>`).join("");
+  f.cellar.value = rackEditing ? rackEditing.cellar || "" : $("#planCellar").value;
+  f.cellar.closest("label").hidden = planCellars().length < 2;
+  if (rackEditing) { f.name.value = rackEditing.name; f.rows.value = rackEditing.rows; f.cols.value = rackEditing.cols; }
+  else f.name.value = `Casier ${String.fromCharCode(65 + (state.settings.racks || []).length % 26)}`;
+  $("#rackTitle").textContent = rackEditing ? "Modifier le casier" : "Nouveau casier";
+  $("#rackDelete").hidden = !rackEditing;
+  $("#rackDialog").showModal();
+}
+$("#btnAddRack").onclick = () => openRack();
+$("#rackForm").addEventListener("submit", () => {
+  const f = $("#rackForm");
+  const r = { id: rackEditing?.id || uid(), name: f.name.value.trim() || "Casier", cellar: f.cellar.value, rows: Math.max(1, Math.min(40, Number(f.rows.value) || 1)), cols: Math.max(1, Math.min(40, Number(f.cols.value) || 1)) };
+  const racks = (state.settings.racks || []).filter((x) => x.id !== r.id);
+  const idx = (state.settings.racks || []).findIndex((x) => x.id === r.id);
+  racks.splice(idx < 0 ? racks.length : idx, 0, r);
+  state.settings.racks = racks;
+  // Cases hors du nouveau format : les bouteilles redeviennent « à ranger ».
+  for (const w of state.wines) if (slotsOf(w).some((s) => s.startsWith(r.id + ":"))) w.slots = w.slots.filter((s) => { const [id, i, j] = s.split(":"); return id !== r.id || (Number(i) < r.rows && Number(j) < r.cols); });
+  $("#planCellar").value = r.cellar;
+  commit();
+});
+$("#rackDelete").onclick = () => {
+  const r = rackEditing; if (!r) return;
+  const n = state.wines.reduce((a, w) => a + slotsOf(w).filter((s) => s.startsWith(r.id + ":")).length, 0);
+  if (n && !confirm(`${n} bouteille${n > 1 ? "s sont rangées" : " est rangée"} dans ce casier. Elles resteront en cave mais ne seront plus placées. Supprimer le casier ?`)) return;
+  state.settings.racks = state.settings.racks.filter((x) => x.id !== r.id);
+  for (const w of state.wines) if (slotsOf(w).length) w.slots = w.slots.filter((s) => !s.startsWith(r.id + ":"));
+  $("#rackDialog").close(); commit();
+};
+
+// ------------------------------------------------------------------ achats et listes
+let curList = "acheter";
+const listName = (k) => LIST_KINDS[k] || k;
+function addListItem(list, text, wineId = "") {
+  state.lists.push({ id: uid(), list, text, wineId, done: false, createdAt: new Date().toISOString() });
+  commit();
+}
+function renderAchats() {
+  const a = purchaseAdvice(state.wines, state.history, { bestRating: ratingOf });
+  const months = (m) => (m === Infinity ? "∞" : m >= 24 ? `${Math.round(m / 12)} ans` : `${Math.round(m)} mois`);
+  $("#buyKpis").innerHTML = [
+    [a.stock, "bouteilles en stock"],
+    [a.perMonth ? a.perMonth.toLocaleString("fr-FR", { maximumFractionDigits: 1 }) : "—", "bues par mois (12 mois)"],
+    [a.perMonth ? months(a.autonomy) : "—", "d'autonomie au rythme actuel"],
+    [a.rebuy.length, "vins à racheter"],
+  ].map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+  const LV = { buy: ["Racheter", "st-soon"], watch: ["À surveiller", "st-young"], ok: ["Suffisant", "st-ready"] };
+  const need = (rows, label = (k) => k) => rows.length ? `<table><thead><tr><th></th><th class="num">Stock</th><th class="num">Bues (12 mois)</th><th class="num">Autonomie</th><th></th></tr></thead><tbody>${rows.map((r) =>
+    `<tr><td>${esc(label(r.key))}</td><td class="num">${r.stock}</td><td class="num">${r.drunk}</td><td class="num">${r.drunk ? months(r.months) : "—"}</td><td><span class="tag ${LV[r.level][1]}">${LV[r.level][0]}</span></td></tr>`).join("")}</tbody></table>` : `<p class="muted">—</p>`;
+  $("#needRegion").innerHTML = need(a.byRegion);
+  $("#needColor").innerHTML = need(a.byColor, (k) => COLORS[k]?.label || k);
+  if (!a.perMonth) $("#needRegion").insertAdjacentHTML("afterbegin", `<p class="muted small">Sortez les bouteilles bues avec « − », le scan ou le plan : Cuvo calculera votre rythme.</p>`);
+  $("#rebuyList").innerHTML = a.rebuy.length ? a.rebuy.map((w) => `<div class="match" data-id="${w.id}"><div><b>${esc(wineTitle(w))}</b> ${w.vintage || ""}<div class="muted small">${w.favorite ? "★ favori · " : ""}${ratingOf(w) ? starStr(ratingOf(w)) + " · " : ""}${w.quantity || 0} en cave${w.supplier ? " · acheté chez " + esc(w.supplier) : ""}</div></div>
+    <button class="btn sm" data-rb="${w.id}">＋ Liste d'achats</button></div>`).join("") : `<p class="muted">Rien à signaler. Marquez vos vins préférés d'une étoile ou notez vos dégustations pour en profiter.</p>`;
+  renderLists();
+}
+$("#rebuyList").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-rb]");
+  if (b) { const w = state.wines.find((x) => x.id === b.dataset.rb); addListItem("acheter", `${wineTitle(w)} ${w.vintage || ""}`.trim(), w.id); toast("Ajouté à la liste d'achats"); return; }
+  const m = e.target.closest("[data-id]"); if (m) openDetail(m.dataset.id);
+});
+function renderLists() {
+  const kinds = { ...LIST_KINDS };
+  state.lists.forEach((x) => (kinds[x.list] = kinds[x.list] || x.list));
+  $("#listTabs").innerHTML = Object.entries(kinds).map(([k, l]) => { const n = state.lists.filter((x) => x.list === k && !x.done).length; return `<button data-l="${esc(k)}" class="${k === curList ? "active" : ""}">${esc(l)}${n ? ` (${n})` : ""}</button>`; }).join("");
+  const items = state.lists.filter((x) => x.list === curList).sort((a, b) => Number(a.done) - Number(b.done) || (b.createdAt || "").localeCompare(a.createdAt || ""));
+  $("#listItems").innerHTML = items.length ? items.map((x) => `<div class="list-item ${x.done ? "done" : ""}" data-li="${x.id}">
+      <label class="chk"><input type="checkbox" data-li-done ${x.done ? "checked" : ""} /> <span>${esc(x.text)}</span></label>
+      <span>${x.wineId && state.wines.some((w) => w.id === x.wineId) ? `<button class="icon-btn" data-li-open title="Voir la fiche">🍷</button>` : ""}${curList === "acheter" && x.done && x.wineId ? `<button class="btn sm" data-li-in title="Les bouteilles achetées entrent en cave">+ en cave</button>` : ""}<button class="icon-btn" data-li-del title="Supprimer">🗑</button></span></div>`).join("")
+    : `<p class="muted small">Liste vide.</p>`;
+}
+$("#listTabs").onclick = (e) => { const b = e.target.closest("[data-l]"); if (b) { curList = b.dataset.l; renderLists(); } };
+$("#listForm").onsubmit = (e) => { e.preventDefault(); const t = $("#listText").value.trim(); if (!t) return; $("#listText").value = ""; addListItem(curList, t); };
+$("#listItems").addEventListener("click", (e) => {
+  const row = e.target.closest("[data-li]"); if (!row) return;
+  const x = state.lists.find((i) => i.id === row.dataset.li); if (!x) return;
+  if (e.target.matches("[data-li-done]")) { x.done = e.target.checked; commit(); }
+  if (e.target.closest("[data-li-open]")) openDetail(x.wineId);
+  if (e.target.closest("[data-li-in]")) { changeQty(x.wineId, +1, "Entrée (achat)"); }
+  if (e.target.closest("[data-li-del]")) { state.lists = state.lists.filter((i) => i !== x); commit(); toast("Retiré de la liste", { label: "Annuler", fn: () => { state.lists.push(x); commit(); } }); }
+});
+
+// ------------------------------------------------------------------ envies et assistants IA externes
+$("#moodChips").innerHTML = MOODS.map((m) => `<button class="chip" type="button" data-mood="${m.id}">${m.label}</button>`).join("");
+$("#moodChips").onclick = (e) => {
+  const b = e.target.closest("[data-mood]"); if (!b) return;
+  $$("#moodChips .chip").forEach((c) => c.classList.toggle("active", c === b));
+  const picks = moodPicks(b.dataset.mood, state.wines, statusOf, ratingOf);
+  $("#moodResults").innerHTML = picks.length ? picks.map((p, i) => { const w = p.wine, st = statusOf(w); return `<div class="pick" data-id="${w.id}"><div class="rank">${i + 1}</div><div>
+      <div><b>${esc(wineTitle(w))}</b> ${w.vintage || ""}</div>
+      <div class="muted small">${esc(w.appellation || COLORS[w.color].label)} · <span class="tag ${STATUS[st].cls}">${STATUS[st].label}</span> · ${w.quantity} en cave${w.location ? " · 📍 " + esc(w.location) : ""}${slotsOf(w)[0] ? " · 🗄 " + esc(slotLabel(slotsOf(w)[0])) : ""}</div>
+      <div class="why">${esc(p.why)}</div></div></div>`; }).join("") : `<p class="muted">Rien dans la cave ne correspond à cette envie pour l'instant.</p>`;
+};
+$("#moodResults").addEventListener("click", (e) => { const p = e.target.closest("[data-id]"); if (p) openDetail(p.dataset.id); });
+function cellarForAi() {
+  const live = state.wines.filter((w) => w.quantity > 0).sort((a, b) => STATUS[statusOf(a)].rank - STATUS[statusOf(b)].rank);
+  const lines = live.map((w) => { const win = gardeWindow(w); return `- ${wineTitle(w)} ${w.vintage || ""} | ${[w.appellation, w.region].filter(Boolean).join(", ")} | ${COLORS[w.color]?.label} | ${w.quantity} bt (${formatLabel(w.format)}) | ${STATUS[statusOf(w)].label}${win ? ` ${win.from}-${win.to}` : ""}${ratingOf(w) ? ` | ma note ${ratingOf(w).toFixed(1)}/5` : ""}${w.cellar ? ` | cave ${w.cellar}` : ""}`; });
+  return `Voici ma cave à vin (${live.reduce((a, w) => a + w.quantity, 0)} bouteilles, exportée de Cuvo le ${new Date().toLocaleDateString("fr-FR")}). Tu es mon sommelier : réponds en t'appuyant uniquement sur ces vins quand je te demande quoi ouvrir.\n\nVin | Appellation, région | Couleur | Stock | État de garde | Note\n${lines.join("\n")}\n\nMa question : `;
+}
+$("#btnCopyForAi").onclick = async () => {
+  const t = cellarForAi();
+  try { await navigator.clipboard.writeText(t); toast("Cave copiée : collez-la dans votre assistant IA"); }
+  catch { download(new Blob([t], { type: "text/plain" }), "ma-cave-pour-ia.txt"); }
+};
+
+// ------------------------------------------------------------------ guide
+function renderGuide() {
+  const q = $("#guideQ").value.trim().toLowerCase();
+  const n = {}; state.wines.forEach((w) => { if (w.quantity > 0 && w.region) n[w.region] = (n[w.region] || 0) + w.quantity; });
+  const appsOf = (r) => KNOWN_APPELLATIONS.filter((a) => regionFor(a) === r);
+  const regions = Object.entries(REGIONS).filter(([r, x]) => !q || [r, x.grapes, x.styles, x.country, ...appsOf(r)].join(" ").toLowerCase().includes(q));
+  $("#guideRegions").innerHTML = regions.map(([r, x]) => `<div class="card guide-card"><div class="row-between"><h3>${esc(r)}${n[r] ? ` <span class="muted">(${n[r]})</span>` : ""}</h3><span class="muted small">${esc(x.country)}</span></div>
+    <p class="small">${esc(x.styles)}</p><p class="small"><span class="muted">Cépages :</span> ${esc(x.grapes)}</p><p class="small"><span class="muted">Garde :</span> ${esc(x.tip)}</p>
+    ${appsOf(r).length ? `<div class="chips">${appsOf(r).map((a) => `<button class="chip" data-app="${esc(a)}">${esc(a)}</button>`).join("")}</div>` : ""}
+    ${n[r] ? `<button class="btn sm ghost" data-greg="${esc(r)}">Voir mes vins de ${esc(r)}</button>` : ""}</div>`).join("") || `<p class="muted">Aucune région ne correspond.</p>`;
+  const grapes = GRAPES.filter((g) => !q || g.join(" ").toLowerCase().includes(q));
+  const mine = (g) => state.wines.filter((w) => w.quantity > 0 && String(w.grapes || "").toLowerCase().includes(g.toLowerCase().split(" ")[0])).reduce((a, w) => a + w.quantity, 0);
+  $("#guideGrapes").innerHTML = grapes.length ? `<table><tbody>${grapes.map(([g, c, d]) => `<tr><td><b>${esc(g)}</b>${mine(g) ? ` <span class="muted">(${mine(g)})</span>` : ""}</td><td>${COLORS[c].label}</td><td>${esc(d)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">—</p>`;
+}
+$("#guideQ").oninput = renderGuide;
+$("#view-guide").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-app]"); if (a) { const w = { appellation: a.dataset.app, color: /chablis|meursault|sancerre|muscadet|condrieu|pouilly|vouvray|savenni|montrachet/i.test(a.dataset.app) ? "blanc" : /champagne|crémant/i.test(a.dataset.app) ? "effervescent" : "rouge", vintage: year() }; const g = gardeWindow(w); toast(`${a.dataset.app} (${COLORS[w.color].label.toLowerCase()}) : garde type ${g.from - year()} à ${g.to - year()} ans, apogée ${g.peakFrom - year()}–${g.peakTo - year()} ans`); }
+  const r = e.target.closest("[data-greg]"); if (r) goRegion(r.dataset.greg);
+});
+
+// ------------------------------------------------------------------ caves (réglages)
+function renderCellarSettings() {
+  const cs = cellarsAll();
+  $("#cellarList").innerHTML = cs.length ? cs.map((c) => { const n = state.wines.filter((w) => w.cellar === c).reduce((a, w) => a + (w.quantity || 0), 0);
+    return `<div class="list-item" data-cel="${esc(c)}"><span>🏠 ${esc(c)} <span class="muted small">${n} bt</span></span><span><button class="icon-btn" data-cel-ren title="Renommer">✎</button><button class="icon-btn" data-cel-del title="Supprimer">🗑</button></span></div>`; }).join("")
+    : `<p class="muted small">Une seule cave pour l'instant (« ${esc(state.settings.cellarName)} »).</p>`;
+}
+$("#cellarForm").onsubmit = (e) => {
+  e.preventDefault();
+  const n = $("#cellarNew").value.trim(); if (!n) return;
+  if (cellarsAll().includes(n)) return toast("Cette cave existe déjà");
+  // À la création de la 2e cave, les vins existants sont rattachés à la cave principale.
+  if (!cellarsAll().length && state.wines.length) {
+    const main = state.settings.cellarName || "Cave principale";
+    state.settings.cellars = [main];
+    state.wines.forEach((w) => { if (!w.cellar) w.cellar = main; });
+    (state.settings.racks || []).forEach((r) => { if (!r.cellar) r.cellar = main; });
+    state.settings.racks = [...(state.settings.racks || [])];
+  }
+  state.settings.cellars = [...(state.settings.cellars || []), n];
+  $("#cellarNew").value = "";
+  commit();
+};
+$("#cellarList").addEventListener("click", (e) => {
+  const row = e.target.closest("[data-cel]"); if (!row) return;
+  const c = row.dataset.cel;
+  if (e.target.closest("[data-cel-ren]")) {
+    const n = prompt("Nouveau nom de la cave", c)?.trim(); if (!n || n === c) return;
+    state.settings.cellars = [...new Set((state.settings.cellars || []).map((x) => (x === c ? n : x)).concat(n))];
+    state.wines.forEach((w) => { if (w.cellar === c) w.cellar = n; });
+    state.settings.racks = (state.settings.racks || []).map((r) => (r.cellar === c ? { ...r, cellar: n } : r));
+    commit();
+  }
+  if (e.target.closest("[data-cel-del]")) {
+    const n = state.wines.filter((w) => w.cellar === c).length;
+    if (n && !confirm(`${n} vin${n > 1 ? "s sont rattachés" : " est rattaché"} à « ${c} ». Ils seront détachés de toute cave (rien n'est supprimé). Continuer ?`)) return;
+    state.settings.cellars = (state.settings.cellars || []).filter((x) => x !== c);
+    state.wines.forEach((w) => { if (w.cellar === c) w.cellar = ""; });
+    state.settings.racks = (state.settings.racks || []).map((r) => (r.cellar === c ? { ...r, cellar: "" } : r));
+    commit();
+  }
+});
+
+// ------------------------------------------------------------------ import tableur / facture, export
+let importRows = null, importMap = null, importWines = null;
+const importDialog = $("#importDialog");
+function importPreview() {
+  const ws = importWines || rowsToWines(importRows, importMap);
+  const cols = ["domaine", "name", "vintage", "appellation", "color", "quantity", "format", "price"];
+  $("#importTable").innerHTML = `<thead><tr><th><input type="checkbox" id="impAll" checked /></th>${cols.map((c) => `<th>${FIELD_LABELS[c]}</th>`).join("")}</tr></thead><tbody>${ws.slice(0, 500).map((w, i) => `<tr><td><input type="checkbox" data-imp="${i}" checked /></td>${cols.map((c) => `<td>${esc(c === "color" ? COLORS[w[c]]?.label : c === "format" ? formatLabel(w[c]) : w[c])}</td>`).join("")}</tr>`).join("")}</tbody>`;
+  $("#importGo").disabled = !ws.length;
+  $("#importGo").textContent = `Ajouter ${ws.length} vin${ws.length > 1 ? "s" : ""} à la cave`;
+  $("#importStatus").textContent = ws.length ? `${ws.length} vin${ws.length > 1 ? "s" : ""} détecté${ws.length > 1 ? "s" : ""}. Décochez ceux à ignorer${importWines ? "" : ", corrigez les colonnes si besoin"}.` : "Aucun vin reconnu.";
+  importDialog._wines = ws;
+}
+$("#importTable").addEventListener("change", (e) => {
+  if (e.target.id === "impAll") $$("[data-imp]").forEach((c) => (c.checked = e.target.checked));
+  const n = $$("[data-imp]").filter((c) => c.checked).length;
+  $("#importGo").textContent = `Ajouter ${n} vin${n > 1 ? "s" : ""} à la cave`; $("#importGo").disabled = !n;
+});
+$("#sheetInput").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  $("#importTitle").textContent = `Importer « ${f.name} »`; $("#importMapping").innerHTML = ""; $("#importTable").innerHTML = ""; $("#importGo").disabled = true;
+  $("#importStatus").textContent = "Lecture du fichier…"; $("#importProgress").style.width = "30%";
+  importDialog.showModal();
+  try {
+    importRows = await readSheet(f); importWines = null;
+    if (importRows.length < 2) throw new Error("fichier vide ou sans en-tête");
+    importMap = guessMapping(importRows[0]);
+    $("#importProgress").style.width = "100%";
+    $("#importMapping").innerHTML = `<p class="small muted">Colonnes du fichier → champs Cuvo :</p><div class="map-grid">${importRows[0].map((h, i) => `<label>${esc(h || `Colonne ${i + 1}`)}<select data-col="${i}"><option value="">(ignorer)</option>${Object.entries(FIELD_LABELS).map(([k, l]) => `<option value="${k}" ${importMap[i] === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>`).join("")}</div>`;
+    importPreview();
+  } catch (err) { $("#importStatus").textContent = "Import impossible : " + err.message; }
+};
+$("#importMapping").addEventListener("change", (e) => { const s = e.target.closest("[data-col]"); if (!s) return; importMap[s.dataset.col] = s.value; importPreview(); });
+$("#invoiceInput").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  $("#importTitle").textContent = "Importer une facture"; $("#importMapping").innerHTML = ""; $("#importTable").innerHTML = ""; $("#importGo").disabled = true;
+  importDialog.showModal();
+  const bar = $("#importProgress"), status = $("#importStatus");
+  try {
+    const img = await fileToImage(f);
+    status.textContent = "Lecture de la facture (le premier passage télécharge le moteur OCR)…";
+    const res = await ocr(img, (p, s) => { bar.style.width = Math.round(p * 100) + "%"; status.textContent = `OCR : ${s}…`; });
+    let ws = parseInvoice(res.text);
+    if (state.settings.llmProvider !== "rules") {
+      status.textContent = `Analyse par ${llmLabel(state.settings)}…`;
+      try { const j = await llmParseInvoice(state.settings, res.text); if (j.length) ws = j; } catch (err) { console.warn(err); }
+    }
+    const purchasedAt = new Date().toISOString().slice(0, 10);
+    importWines = ws.map((w) => ({ ...w, purchasedAt: w.purchasedAt || purchasedAt, region: w.region || regionFor(w.appellation || ""), color: COLORS[w.color] ? w.color : "rouge" }));
+    bar.style.width = "100%";
+    $("#importMapping").innerHTML = `<details><summary class="small muted">Texte lu</summary><pre>${esc(res.text)}</pre></details>`;
+    importPreview();
+  } catch (err) { status.textContent = "Lecture impossible : " + err.message; }
+};
+$("#importGo").onclick = () => {
+  const ws = (importDialog._wines || []).filter((_, i) => $(`[data-imp="${i}"]`)?.checked);
+  const now = new Date().toISOString();
+  for (const w of ws) {
+    const nw = { ...w, id: uid(), addedAt: now };
+    state.wines.push(nw);
+    logMove(nw, nw.quantity || 0, "Entrée (import)");
+  }
+  importDialog.close(); commit();
+  toast(`${ws.length} vin${ws.length > 1 ? "s" : ""} ajouté${ws.length > 1 ? "s" : ""}`, { label: "Annuler", fn: () => { const ids = new Set(); state.wines = state.wines.filter((w) => !(w.addedAt === now && ids.add(w.id))); state.history = state.history.filter((h) => !ids.has(h.wineId) || h.at < now); commit(); } });
+};
+const exportName = (ext) => `cuvo-${new Date().toISOString().slice(0, 10)}.${ext}`;
+$("#btnExportCsvAll").onclick = () => {
+  const rows = winesToRows(state.wines, (c) => COLORS[c]?.label || c);
+  const csv = rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(";")).join("\n");
+  download(new Blob(["﻿" + csv], { type: "text/csv" }), exportName("csv"));
+};
+$("#btnExportXlsx").onclick = async () => {
+  try { await writeXlsx(winesToRows(state.wines, (c) => COLORS[c]?.label || c), exportName("xlsx")); }
+  catch (e) { toast("Export Excel impossible : " + e.message); }
+};
+
+// ------------------------------------------------------------------ QR codes et partage
+function printQr(wines) {
+  wines = wines.filter((w) => w.quantity > 0 || wines.length === 1);
+  if (!wines.length) return toast("Aucun vin à étiqueter");
+  $("#qrSheet").innerHTML = `<p class="no-print muted small">Imprimez sur papier ou planche d'étiquettes adhésives, puis collez une étiquette sur le col ou la contre-étiquette. Scannez-la avec l'appareil photo ou le bouton Scanner de Cuvo pour ouvrir la fiche.</p>` +
+    wines.map((w) => `<div class="qr-label">${qrSvg(wineUrl(w.id))}<div><b>${esc(wineTitle(w))}</b><br>${w.vintage || ""} ${esc(w.appellation || "")}<br><small>${esc([w.cellar, w.location, ...slotsOf(w).slice(0, 1).map(slotLabel)].filter(Boolean).join(" · "))}</small></div></div>`).join("");
+  document.body.classList.add("print-qr");
+  $("#qrSheet").hidden = false;
+  const done = () => { document.body.classList.remove("print-qr"); $("#qrSheet").hidden = true; window.removeEventListener("afterprint", done); };
+  window.addEventListener("afterprint", done);
+  setTimeout(() => window.print(), 50);
+}
+$("#btnQrLabels").onclick = () => printQr(shownList);
+$("#btnShareList").onclick = () => {
+  const list = shownList.filter((w) => w.quantity > 0);
+  const text = `${state.settings.cellarName} (${list.reduce((a, w) => a + w.quantity, 0)} bouteilles)\n` + list.map((w) => `• ${wineTitle(w)} ${w.vintage || ""} — ${w.appellation || COLORS[w.color]?.label} ×${w.quantity}`).join("\n");
+  shareText(state.settings.cellarName, text);
+};
+function routeHash() {
+  const id = wineIdFrom(location.hash);
+  if (id) openDetail(id);
+}
+window.addEventListener("hashchange", routeHash);
+
 // ------------------------------------------------------------------ démarrage
 fillFilters();
 bindSettings();
@@ -781,6 +1433,7 @@ setSaveState("ok");
 snapshot();
 syncUi();
 syncNow();
+routeHash();
 // Synchro : au retour sur l'app, à la reconnexion, et toutes les 30 s quand elle est visible.
 document.addEventListener("visibilitychange", () => { if (!document.hidden) syncNow(); });
 window.addEventListener("online", () => syncNow());

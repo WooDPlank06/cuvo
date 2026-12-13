@@ -10,7 +10,7 @@ const API = "https://api.github.com";
 const TOMBSTONE_DAYS = 180;
 
 // Réglages partagés entre appareils (les réglages LLM restent propres à chaque appareil).
-export const SYNCED_SETTINGS = ["cellarName", "theme", "accent", "density", "thumbs", "currency", "tempUnit", "volume", "soonYears", "insuranceMargin"];
+export const SYNCED_SETTINGS = ["cellarName", "theme", "accent", "density", "thumbs", "currency", "tempUnit", "volume", "soonYears", "insuranceMargin", "cellars", "racks"];
 
 // ------------------------------------------------------------------ configuration locale (jamais exportée ni synchronisée)
 export function loadSyncCfg() {
@@ -40,22 +40,46 @@ export function decodeLinkCode(code) {
 const ts = (w) => w.updatedAt || w.addedAt || "";
 const newer = (a, b) => ts(a) > ts(b) || (ts(a) === ts(b) && JSON.stringify(a) > JSON.stringify(b)); // départage déterministe
 
+// Fusionne deux listes d'objets à identifiant (vins, éléments de listes) en tenant compte des suppressions.
+function mergeById(localArr, remoteArr, deleted, combine) {
+  const best = new Map(), other = new Map();
+  for (const x of [...(localArr || []), ...(remoteArr || [])]) {
+    const cur = best.get(x.id);
+    if (!cur) best.set(x.id, x);
+    else if (newer(x, cur)) { best.set(x.id, x); other.set(x.id, cur); }
+    else other.set(x.id, x);
+  }
+  const out = [];
+  for (const [id, x] of best) {
+    if (deleted[id] && deleted[id] >= ts(x)) continue; // supprimé après sa dernière modification
+    delete deleted[id];                                 // modifié (ou restauré) après la suppression
+    out.push(combine && other.has(id) ? combine(x, other.get(id)) : x);
+  }
+  return out;
+}
+
+// Dégustations : on réunit celles des deux versions d'un même vin (ajoutées sur deux appareils hors ligne).
+// Une dégustation supprimée reste marquée (deleted) pour que la suppression se propage.
+function unionTastings(win, lose) {
+  const a = win.tastings || [], b = lose.tastings || [];
+  if (!b.length) return win;
+  const m = new Map(a.map((t) => [t.id, t]));
+  for (const t of b) {
+    const cur = m.get(t.id);
+    if (!cur) m.set(t.id, t);
+    else if (t.deleted && !cur.deleted) m.set(t.id, t);
+  }
+  if (m.size === a.length && [...m.values()].every((t, i) => t === a[i])) return win;
+  return { ...win, tastings: [...m.values()].sort((x, y) => (x.at || "").localeCompare(y.at || "") || x.id.localeCompare(y.id)) };
+}
+
 export function mergeData(local, remote) {
   if (!remote) return local;
   const deleted = { ...(local.deleted || {}) };
   for (const [id, t] of Object.entries(remote.deleted || {})) if (!deleted[id] || t > deleted[id]) deleted[id] = t;
 
-  const best = new Map();
-  for (const w of [...(local.wines || []), ...(remote.wines || [])]) {
-    const cur = best.get(w.id);
-    if (!cur || newer(w, cur)) best.set(w.id, w);
-  }
-  const wines = [];
-  for (const [id, w] of best) {
-    if (deleted[id] && deleted[id] >= ts(w)) continue; // supprimé après sa dernière modification
-    delete deleted[id];                                  // modifié (ou restauré) après la suppression
-    wines.push(w);
-  }
+  const wines = mergeById(local.wines, remote.wines, deleted, unionTastings);
+  const lists = mergeById(local.lists, remote.lists, deleted);
   const limit = new Date(Date.now() - TOMBSTONE_DAYS * 864e5).toISOString();
   for (const [id, t] of Object.entries(deleted)) if (t < limit) delete deleted[id];
 
@@ -66,7 +90,7 @@ export function mergeData(local, remote) {
   const lS = local.settingsUpdatedAt || "", rS = remote.settingsUpdatedAt || "";
   const useRemote = rS > lS;
   return {
-    wines, history, deleted,
+    wines, lists, history, deleted,
     settings: { ...(useRemote ? remote.settings : local.settings) },
     settingsUpdatedAt: useRemote ? rS : lS,
   };
@@ -76,9 +100,10 @@ export function mergeData(local, remote) {
 export function sameData(a, b) {
   const canon = (d) => JSON.stringify([
     [...(d.wines || [])].sort((x, y) => x.id.localeCompare(y.id)),
+    [...(d.lists || [])].sort((x, y) => x.id.localeCompare(y.id)),
     [...(d.history || [])].map((h) => h.id).sort(),
     Object.entries(d.deleted || {}).sort(),
-    SYNCED_SETTINGS.map((k) => d.settings?.[k]),
+    SYNCED_SETTINGS.map((k) => d.settings?.[k] ?? null),
     d.settingsUpdatedAt || "",
   ]);
   return canon(a) === canon(b);

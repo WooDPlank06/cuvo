@@ -160,6 +160,7 @@ export const KNOWN_APPELLATIONS = [
   "Châteauneuf-du-Pape", "Gigondas", "Vacqueyras", "Côte-Rôtie", "Hermitage", "Crozes-Hermitage", "Saint-Joseph", "Cornas", "Condrieu", "Côtes du Rhône", "Tavel",
   "Sancerre", "Pouilly-Fumé", "Menetou-Salon", "Muscadet", "Vouvray", "Savennières", "Chinon", "Bourgueil", "Saumur-Champigny", "Anjou",
   "Alsace", "Champagne", "Crémant", "Jura", "Château-Chalon", "Madiran", "Cahors", "Jurançon", "Bandol", "Côtes de Provence", "Languedoc", "Pic Saint-Loup", "Corbières", "Minervois",
+  "Savoie", "Patrimonio", "Ajaccio", "Banyuls", "Maury", "Coteaux du Layon", "Monbazillac", "Saint-Chinian",
   "Rioja", "Ribera del Duero", "Chianti", "Barolo", "Barbaresco", "Brunello di Montalcino", "Porto",
 ];
 
@@ -168,10 +169,11 @@ const REGION_OF = [
   [/chablis|meursault|montrachet|chambertin|musigny|roman[ée]e|nuits|pommard|volnay|beaune|corton|mercurey|givry|m[âa]con|fuiss[ée]|bourgogne/i, "Bourgogne"],
   [/beaujolais|morgon|moulin|fleurie|brouilly|juli[ée]nas/i, "Beaujolais"],
   [/ch[âa]teauneuf|gigondas|vacqueyras|r[ôo]tie|hermitage|joseph|cornas|condrieu|rh[ôo]ne|tavel/i, "Rhône"],
-  [/sancerre|pouilly-fum|menetou|muscadet|vouvray|savenni|chinon|bourgueil|saumur|anjou/i, "Loire"],
+  [/sancerre|pouilly-fum|menetou|muscadet|vouvray|savenni|chinon|bourgueil|saumur|anjou|layon/i, "Loire"],
   [/alsace/i, "Alsace"], [/champagne/i, "Champagne"], [/jura|chalon/i, "Jura"],
-  [/madiran|cahors|juran[çc]on/i, "Sud-Ouest"], [/bandol|provence/i, "Provence"],
-  [/languedoc|pic saint|corbi|minervois/i, "Languedoc-Roussillon"],
+  [/madiran|cahors|juran[çc]on|monbazillac|bergerac|gaillac/i, "Sud-Ouest"], [/bandol|provence/i, "Provence"],
+  [/languedoc|pic saint|corbi|minervois|chinian|banyuls|maury|roussillon|faug[èe]res/i, "Languedoc-Roussillon"],
+  [/savoie|apremont|chignin|mondeuse|jacqu[èe]re/i, "Savoie"], [/corse|patrimonio|ajaccio/i, "Corse"],
   [/rioja|ribera/i, "Espagne"], [/chianti|barolo|barbaresco|brunello/i, "Italie"], [/porto/i, "Portugal"],
 ];
 

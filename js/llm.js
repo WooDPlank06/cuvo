@@ -106,3 +106,14 @@ export async function llmAsk(settings, question, cellarSummary, opts) {
   const sys = "Tu es le sommelier de la cave de l'utilisateur. Réponds en français, en 5 phrases maximum, en t'appuyant sur la cave fournie quand c'est pertinent.";
   return chat(settings, [{ role: "system", content: sys }, { role: "user", content: `Cave : ${cellarSummary}\n\nQuestion : ${question}` }], opts);
 }
+
+export async function llmParseInvoice(settings, ocrText, opts) {
+  const sys = "Tu lis le texte OCR (bruité) d'une facture de vins. Réponds UNIQUEMENT en JSON : {\"wines\":[{\"name\":\"cuvée ou nom\",\"domaine\":\"\",\"appellation\":\"\",\"color\":\"rouge|blanc|rose|effervescent|liquoreux\",\"vintage\":2020,\"quantity\":6,\"price\":12.5,\"format\":\"0.75\"}]}. price = prix unitaire TTC si possible. Ignore frais de port, remises et totaux.";
+  const out = await chat(settings, [{ role: "system", content: sys }, { role: "user", content: ocrText.slice(0, 3000) }], { json: true, ...opts });
+  const j = extractJson(out);
+  return (j.wines || []).filter((w) => w && (w.name || w.domaine)).map((w) => ({
+    name: String(w.name || w.domaine).slice(0, 80), domaine: String(w.domaine || ""), appellation: String(w.appellation || ""),
+    color: String(w.color || "rouge"), vintage: Number(w.vintage) || "", quantity: Math.max(1, Math.round(Number(w.quantity) || 1)),
+    price: Number(w.price) || "", format: String(w.format || "0.75"),
+  }));
+}

@@ -21,6 +21,18 @@ Pour scanner avec le téléphone, ouvrez l'adresse de l'ordinateur sur le résea
 | Mise à jour auto | Enregistrement automatique (navigateur + fichier `cave.json` lié), synchro entre onglets, états de garde recalculés automatiquement, historique des entrées/sorties. |
 | Synchro entre appareils | Réglages › Synchronisation : la même cave sur iPhone, iMac, etc., via un Gist secret GitHub (gratuit). Fonctionne hors ligne, fusion vin par vin. Voir plus bas. |
 | Petit LLM | Réglages › Petit LLM : WebLLM (Qwen2.5 0.5B/1.5B ou Llama 3.2 1B dans le navigateur via WebGPU, privé, hors ligne après téléchargement), Ollama local, ou API compatible OpenAI (LM Studio…). Sert à lire les étiquettes, choisir les accords et répondre aux questions. |
+| Plusieurs caves | Réglages › Caves : maison, campagne, cave chez un caviste… Chaque vin est rattaché à une cave ; filtre, plan et statistiques par cave. |
+| Plan de cave | Onglet Plan : casiers en grille (rangées × colonnes). Ranger, voir, déplacer ou sortir une bouteille case par case ; surlignage d'un vin ; « Plan » depuis la fiche. |
+| Fiche complète | Toucher un vin : phases de garde (maturité, apogée, déclin), stock, rangement, achat (date, lieu, facture), critiques, tags, photo, dégustations, mouvements, lien « prix en ligne ». |
+| Dégustations | ✍ sur un vin, ou « Noter » juste après une sortie : note sur 5, date, occasion, commentaire. Moyenne affichée, tri et filtre par note. |
+| Recherche multicritère | « Plus de filtres » : cave, tag, millésimes, prix max, note, favoris, bouteilles non rangées. Recherche par mots sur tous les champs. |
+| Statistiques | Onglet Stats & valeur : évolution des bouteilles et de la valeur, consommation mensuelle, répartition par couleur, région, appellation, millésime, cépage, format, état de garde et cave, carte des régions. |
+| Assistant d'achat et listes | Onglet Achats & listes : autonomie au rythme actuel, besoins par région et couleur (racheter / surveiller / suffisant), favoris presque épuisés, listes « À acheter », « À goûter », « À offrir ». |
+| Envies | Onglet Accords : « Quelle bouteille ouvrir ? » selon l'envie (soir tranquille, fête, grande occasion, réconfortant, léger, ne rien gâcher, découverte). « Copier ma cave pour un assistant IA » pour Claude, ChatGPT, Mistral… |
+| Étiquettes QR | 🏷 Étiquettes QR (liste affichée) ou QR depuis la fiche : à imprimer et coller. L'appareil photo ouvre la fiche ; dans Cuvo, Scanner/Sortir reconnaît le QR (caméra ou photo). |
+| Import / export | Réglages › Importer et exporter : tableur Excel ou CSV (colonnes reconnues, modifiables), facture en photo (OCR, + LLM si activé), export complet CSV ou Excel réimportable. |
+| Guide | Onglet Guide : repères hors ligne par région et cépage, avec vos bouteilles correspondantes. |
+| Partage | ↗ Partager la liste affichée ou un vin (partage du téléphone ou presse-papiers). |
 | Personnalisation | Thèmes (Bordeaux, Cave voûtée, Champagne, Auto), couleur d'accent, affichage cartes/compact, devise, °C/°F, bouteilles/litres, seuil d'alerte, marge d'assurance. |
 
 ## Mettre l'app en ligne (HTTPS, pour l'iPhone)
@@ -42,7 +54,7 @@ Le dépôt peut rester public : il ne contient que le code, **vos données n'y s
 ## Synchronisation entre appareils (iPhone ↔ iMac)
 **Principe** : chaque appareil garde sa copie complète (enregistrement auto, marche hors ligne). Une copie partagée est stockée dans un **Gist secret** de votre compte GitHub (un petit fichier `cuvo.json`). Toutes les 30 s quand l'app est ouverte, à chaque modification, au retour dans l'app et à la reconnexion, l'appareil télécharge le Gist, **fusionne** les deux versions et renvoie le résultat. Gratuit, aucun serveur à maintenir.
 
-**Fusion** : vin par vin, la version modifiée le plus récemment l'emporte ; une suppression se propage (sauf si le vin a été modifié après) ; l'historique des entrées/sorties est réuni. Donc sortir une bouteille sur l'iPhone dans la cave sans réseau et modifier un autre vin sur l'iMac donne bien les deux changements. Limite : si **le même vin** est modifié sur les deux appareils pendant qu'ils sont déconnectés, la dernière modification gagne. Les réglages d'affichage (nom, thème, devise…) sont partagés ; les réglages du LLM restent propres à chaque appareil.
+**Fusion** : vin par vin (et élément de liste par élément de liste), la version modifiée le plus récemment l'emporte, et les dégustations ajoutées sur deux appareils sont réunies ; une suppression se propage (sauf si le vin a été modifié après) ; l'historique des entrées/sorties est réuni. Donc sortir une bouteille sur l'iPhone dans la cave sans réseau et modifier un autre vin sur l'iMac donne bien les deux changements. Limite : si **le même vin** est modifié sur les deux appareils pendant qu'ils sont déconnectés, la dernière modification gagne. Les réglages d'affichage (nom, thème, devise…), les caves et les casiers du plan sont partagés ; les réglages du LLM restent propres à chaque appareil.
 
 **1er appareil (iMac)**
 1. Créez un jeton GitHub avec **uniquement** le droit `gist` : https://github.com/settings/tokens/new?scopes=gist&description=Cuvo (choisissez une expiration ; « No expiration » est possible pour éviter de le renouveler). Un jeton *fine-grained* avec la permission de compte *Gists : Read and write* marche aussi.
@@ -70,6 +82,11 @@ L'app s'appelait « Cave Mouille ». Rien à faire : au premier lancement, les d
 - `js/llm.js` : fournisseurs LLM
 - `js/scan.js` : caméra + OCR
 - `js/sync.js` : synchronisation entre appareils (Gist GitHub, fusion)
+- `js/insights.js` : consommation, assistant d'achat, évolution, envies
+- `js/importer.js` : import CSV / Excel / facture, export tableur
+- `js/qr.js` : étiquettes QR (génération, lecture)
+- `js/guide.js` : guide des régions et cépages, carte
+- `js/vendor/` : bibliothèques tierces copiées localement (QR, lecture QR, Excel), voir `js/vendor/README.md`
 
 ## Ollama (option)
 ```
