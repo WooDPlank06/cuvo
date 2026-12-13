@@ -611,17 +611,17 @@ function mergeLlm(rules, j, all = "") {
   const str = (v) => (typeof v === "string" ? v.trim() : Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v)).slice(0, 80);
   const ok = (v) => v && supportedBy(all, v);
   for (const k of ["domaine", "name"]) { const v = str(j[k]); if (v && (ok(v) || (!out[k] && k === "name"))) out[k] = v; }
-  { const v = str(j.grapes); if (v && (ok(v) || !out.grapes)) out.grapes = v; }
+  { const v = str(j.grapes); if (v && ok(v)) out.grapes = v; }
   { const v = str(j.region); if (v && !out.region) out.region = v; }
   if (str(j.appellation)) {
     const a = heuristicParseLabel(str(j.appellation)).appellation || str(j.appellation);
     if (!out.appellation || (a !== out.appellation && ok(a))) out.appellation = a;
   }
   const digits = all.toUpperCase().replace(/[OQD]/g, "0").replace(/[IL|]/g, "1");
-  const v = Number(j.vintage); if (v >= 1900 && v <= year() && (!out.vintage || (v !== out.vintage && digits.includes(String(v))))) out.vintage = v;
+  const v = Number(j.vintage); if (v >= 1900 && v <= year() && v !== out.vintage && digits.includes(String(v))) out.vintage = v; // jamais un millésime inventé
   const c = str(j.color).toLowerCase().replace("rosé", "rose");
   if (COLORS[c] && (!out.color || (c !== out.color && ok({ rose: "rosé" }[c] || c)))) out.color = c;
-  const al = Number(String(j.alcohol ?? "").replace(",", ".")); if (!out.alcohol && al >= 5 && al <= 23) out.alcohol = String(al);
+  const al = Number(String(j.alcohol ?? "").replace(",", ".")); if (!out.alcohol && al >= 5 && al <= 23 && digits.includes(String(Math.trunc(al)))) out.alcohol = String(al);
   for (const k of ["drinkFrom", "drinkTo"]) { const y = Number(j[k]); if (y >= 1900 && y <= 2200) out[k] = y; }
   if (!out.region && out.appellation) out.region = regionFor(out.appellation);
   if ((!out.name || out.name === out.appellation) && out.grapes) out.name = out.grapes.split(",")[0];

@@ -88,16 +88,29 @@ export function webllmReady(id) { return !!engine && (engineModel === id || (id 
 
 const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
 
-async function chat(settings, messages, { json = false, onProgress } = {}) {
+// Sortie JSON contrainte (grammaire) : WebLLM attend le schéma sous forme de TEXTE JSON. Si la grammaire
+// ne s'initialise pas (ex. Safari / iPhone), on refait la demande sans contrainte et on extrait le JSON du texte.
+let grammarBroken = false;
+async function chat(settings, messages, { json = false, schema = null, onProgress } = {}) {
   const p = settings.llmProvider;
   if (p === "webllm") {
     const e = await loadWebLLM(settings.webllmModel, onProgress);
     onProgress && onProgress(1, `${modelName(engineModel)} réfléchit…`);
-    const r = await withTimeout(e.chat.completions.create({
+    const ask = (constrained) => withTimeout(e.chat.completions.create({
       messages, temperature: json ? 0 : 0.3, max_tokens: 600,
-      ...(json ? { response_format: { type: "json_object" } } : {}),
+      ...(json && constrained ? { response_format: { type: "json_object", schema: JSON.stringify(schema || { type: "object" }) } } : {}),
       ...(/^Qwen3/.test(engineModel) ? { extra_body: { enable_thinking: false } } : {}), // réponse directe, sans « réflexion »
     }), 90000, "le modèle met trop de temps à répondre");
+    let r;
+    if (json && !grammarBroken) {
+      try { r = await ask(true); }
+      catch (err) {
+        if (!/grammar|response.?format|schema|std::/i.test(err.message || "")) throw err;
+        grammarBroken = true; // on ne réessaie plus la grammaire pendant cette session
+        try { await e.resetChat(); } catch {}
+      }
+    }
+    if (!r) r = await ask(false);
     return r.choices[0].message.content;
   }
   if (p === "ollama") {
@@ -127,16 +140,18 @@ function extractJson(txt) {
   return JSON.parse(clean.slice(s, e + 1));
 }
 
+const S = { type: "string" };
+const LABEL_SCHEMA = { type: "object", properties: { domaine: S, name: S, appellation: S, region: S, color: S, vintage: S, grapes: S, alcohol: S, drinkFrom: S, drinkTo: S }, required: ["domaine", "name", "appellation", "color", "vintage"] };
 export async function llmParseLabel(settings, ocrText, hint, opts) {
   const sys = `Tu lis des étiquettes de vin à partir de lectures OCR bruitées (lettres manquantes, mots coupés, symboles parasites).
 Chaque domaine a sa propre police (manuscrite, gothique, très décorée) et sa propre disposition : le producteur peut être en très gros en haut ou en petit en bas, l'appellation peut être la plus grosse ligne, le millésime peut être sur le col, sur le côté ou répété. Ne te fie pas à l'ordre des lignes : sers-toi du sens des mots, de la taille relative et des lectures croisées.
 Repères : l'appellation est souvent suivie ou précédée de « Appellation … Contrôlée / Protégée » ; le producteur commence souvent par Château, Domaine, Caveau, Clos, Maison, Cave, Mas… ; l'adresse (code postal, village) n'est pas l'appellation ; « Mis en bouteille par/au… » est suivi du producteur ; le millésime est une année à 4 chiffres (OCR : O→0, I/l→1, S→5).
 Corrige les erreurs de lecture évidentes (« C0TES DU JUBA » = « Côtes du Jura », « CHARDONNAV » = « Chardonnay », « CAVEAU CHANCE / NARD » = « Caveau Chancenard ») en recollant les morceaux répartis sur plusieurs lignes ou lectures. N'invente rien qui ne soit pas suggéré par le texte.
 Réponds UNIQUEMENT par un objet JSON avec ces clés :
-domaine (producteur), name (nom de la cuvée, sinon le cépage), appellation (appellation officielle, orthographe correcte), region, color (exactement une valeur parmi : rouge, blanc, rose, effervescent, liquoreux, ou "" si l'étiquette ne permet pas de le savoir), vintage (année à 4 chiffres ou null), grapes (cépages écrits ou évidents), alcohol (degré, nombre), drinkFrom (année), drinkTo (année).
-Mets "" ou null quand tu ne sais pas. Ne choisis jamais « rouge » par défaut.`;
+domaine (producteur), name (nom de la cuvée, sinon le cépage), appellation (appellation officielle, orthographe correcte), region, color (exactement une valeur parmi : rouge, blanc, rose, effervescent, liquoreux, ou "" si l'étiquette ne permet pas de le savoir), vintage (année à 4 chiffres), grapes (cépages écrits ou évidents), alcohol (degré), drinkFrom (année), drinkTo (année). Toutes les valeurs sont des chaînes de caractères.
+Mets "" quand tu ne sais pas. Ne choisis jamais « rouge » par défaut.`;
   const user = `${ocrText.slice(0, 3500)}\n\nPremière analyse automatique (peut être incomplète ou fausse, à corriger si les lectures disent autre chose) : ${JSON.stringify(hint)}`;
-  const out = await chat(settings, [{ role: "system", content: sys }, { role: "user", content: user }], { json: true, ...opts });
+  const out = await chat(settings, [{ role: "system", content: sys }, { role: "user", content: user }], { json: true, schema: LABEL_SCHEMA, ...opts });
   return extractJson(out);
 }
 

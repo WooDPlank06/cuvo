@@ -260,14 +260,16 @@ function findPhrase(words, phrase, loose = false) {
 const COLOR_WORDS = [["BLANC", "blanc"], ["BLANCS", "blanc"], ["WHITE", "blanc"], ["ROUGE", "rouge"], ["ROUGES", "rouge"], ["RED", "rouge"], ["ROSE", "rose"],
   ["BRUT", "effervescent"], ["CREMANT", "effervescent"], ["MOUSSEUX", "effervescent"], ["PETILLANT", "effervescent"], ["EXTRA BRUT", "effervescent"],
   ["MOELLEUX", "liquoreux"], ["LIQUOREUX", "liquoreux"], ["VENDANGES TARDIVES", "liquoreux"], ["VIN DE PAILLE", "liquoreux"], ["VIN JAUNE", "blanc"]];
-const PRODUCER_RE = /^(CHATEAU|CH\.|DOMAINE|DOM\.|CAVEAU|CAVE|CAVES|CLOS|MAISON|MAS|CELLIER|VIGNERONS|FRUITIERE|BODEGA|BODEGAS|TENUTA|WEINGUT|QUINTA|ESTATE|MANOIR|PRIEURE|ABBAYE|COUVENT|LES VIGNERONS)$/;
+const PRODUCER_RE = /^(CHATEAU|CH\.|DOMAINE|DOM\.|CAVEAU|CAVE|CAVES|CLOS|MAISON|MAS|CELLIER|VIGNERONS|FRUITIERE|BODEGA|BODEGAS|TENUTA|WEINGUT|QUINTA|ESTATE|MANOIR|PRIEURE|ABBAYE|COUVENT|LES VIGNERONS|FAMILLE|VIGNOBLES|VIGNOBLE|HERITIERS|EARL|GAEC|SCEA)$/;
+// Négociants et domaines signés d'une initiale : « M. Chapoutier », « E. Guigal », « J.L. Chave », « P. Jaboulet Aîné ».
+const INITIAL_PRODUCER_RE = /(?:^|\s)((?:[A-Z]\s?\.\s?){1,2}-?\s?[A-ZÀ-Ý][A-Za-zÀ-ÿ'-]{3,}(?:\s+(?:A[IÎ]N[EÉ]|PERE|PÈRE|FILS|& FILS|ET FILS))?)/;
 const CUVEE_RE = /CUVEE|RESERVE|VIEILLES VIGNES|PREMIER CRU|1ER CRU|GRAND CRU|SELECTION|PRESTIGE|TRADITION/;
 
 // extra : texte brut complet de l'OCR (mots peu sûrs compris), utilisé seulement pour confirmer un indice.
 // Appellations qui ne produisent (presque) qu'une couleur : sert seulement si l'étiquette ne la dit pas.
 const APPELLATION_COLOR = [
   [/^(pauillac|margaux|saint-julien|saint-est[èe]phe|pomerol|lalande|saint-[ée]milion|montagne|lussac|m[ée]doc|haut-m[ée]doc|listrac|moulis|fronsac|canon-fronsac|c[ôo]tes de castillon)/i, "rouge"],
-  [/^(morgon|fleurie|brouilly|c[ôo]te de brouilly|juli[ée]nas|moulin-[àa]-vent|ch[ée]nas|chiroubles|r[ée]gni[ée]|saint-amour|c[ôo]te-r[ôo]tie|cornas|madiran|cahors|bourgueil|saint-nicolas|pommard|volnay|gevrey|chambolle|vosne|morey|clos de vougeot|irancy|p[ée]charmant|fitou|barolo|barbaresco|brunello|chianti|amarone|valpolicella|ribera|priorat|vino nobile|bolgheri)/i, "rouge"],
+  [/^(vacqueyras|gigondas|rasteau|vinsobres|morgon|fleurie|brouilly|c[ôo]te de brouilly|juli[ée]nas|moulin-[àa]-vent|ch[ée]nas|chiroubles|r[ée]gni[ée]|saint-amour|c[ôo]te-r[ôo]tie|cornas|madiran|cahors|bourgueil|saint-nicolas|pommard|volnay|gevrey|chambolle|vosne|morey|clos de vougeot|irancy|p[ée]charmant|fitou|barolo|barbaresco|brunello|chianti|amarone|valpolicella|ribera|priorat|vino nobile|bolgheri)/i, "rouge"],
   [/^(chablis|petit chablis|muscadet|pouilly-fum|pouilly-fuiss|pouilly-sur|condrieu|savenni|meursault|puligny|picpoul|saint-v[ée]ran|vir[ée]-cless|entre-deux-mers|bourgogne aligot|soave|r[íi]as baixas|vinho verde|jasni|crépy|roussette|apremont|chignin|seyssel)/i, "blanc"],
   [/^(sauternes|barsac|coteaux du layon|quarts de chaume|bonnezeaux|monbazillac|loupiac|cadillac|sainte-croix|banyuls|maury|rivesaltes|muscat de|beaumes|porto|macvin|jerez)/i, "liquoreux"],
   [/^(tavel)/i, "rose"],
@@ -334,8 +336,36 @@ export function heuristicParseLabel(raw, extra = "") {
     domaine = orig.slice(start).join(" ").replace(/\b\d{5}\b.*$/, "").replace(/[^\p{L}\p{N}' .-]/gu, "").replace(/\s+/g, " ").trim();
     if (domaine.split(" ").length < 2) domaine = "";
   }
+  if (!domaine) {
+    for (let i = 0; i < lines.length && !domaine; i++) {
+      if (isAddress(i)) continue;
+      const m = lines[i].match(INITIAL_PRODUCER_RE);
+      if (m && !/^(\d|AOC|AOP)/.test(m[1])) domaine = m[1].replace(/\s+/g, " ").replace(/\.\s?(?=\S)/g, ". ").trim();
+    }
+  }
+  // « Mis en bouteille par / au domaine X » : ce qui suit est le producteur.
+  if (!domaine) {
+    const m = lines.map((l) => l.match(/mis(?:e)? en bouteilles? (?:par|au|à la|chez)\s+([^,.]{4,40})/i)).find(Boolean);
+    if (m && !/propri[ée]t[ée]|domaine$|ch[âa]teau$/i.test(m[1].trim())) domaine = m[1].trim();
+  }
   domaine = domaine.split(" ").slice(0, 6).join(" ").toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (m) => m.toUpperCase());
-  const cuveeLine = lines.find((l) => CUVEE_RE.test(fold(l)));
+  let cuveeLine = lines.find((l) => CUVEE_RE.test(fold(l)));
+  // Nom de cuvée sans mot-clé (souvent en grande écriture manuscrite, ex. « Avarum ») : ligne courte de vrais mots,
+  // au-dessus de l'appellation, qui n'est ni l'appellation, ni un cépage, ni le producteur, ni une mention légale.
+  if (!cuveeLine) {
+    const appLine = appellation ? lineToks.findIndex((lt) => findPhrase(lt, appellation).length) : lines.length;
+    const LEGAL = /APPELLATION|ORIGINE|PROTEGEE|CONTROLEE|PRODUCT|PRODUIT|FRANCE|BOUTEILLE|CONTIENT|SULFITES|ALC|VOL|GRAND VIN|VIN DE|WINE/;
+    for (let i = 0; i < (appLine < 0 ? lines.length : appLine); i++) {
+      const lt = lineToks[i], f = fold(lines[i]);
+      if (!lt.length || lt.length > 3 || isAddress(i) || LEGAL.test(f) || /\d/.test(f)) continue;
+      if (!lt.every((w) => w.length >= 3 && /[AEIOUY]/.test(w) && !/(.)\1\1/.test(w)) || lt.join("").length < 4) continue;
+      if (domaine && fold(domaine).includes(lt.join(" "))) continue;
+      if (GRAPE_COLORS.some(([g]) => findPhrase(lt, g).length) || COLOR_WORDS.some(([w]) => findPhrase(lt, w).length) || PRODUCER_RE.test(lt[0])) continue;
+      cuveeLine = lines[i].replace(/[^\p{L}' -]/gu, "").trim();
+      cuveeLine = cuveeLine.charAt(0).toUpperCase() + cuveeLine.slice(1).toLowerCase();
+      break;
+    }
+  }
   const name = (cuveeLine ? cuveeLine.replace(/[^\p{L}\p{N}' .-]/gu, "").trim() : grapesClean[0] || appellation || domaine || "").slice(0, 80);
   const pct = flat.match(/(\d{1,2}(?:[.,]\d)?)\s?%\s?(?:vol|alc)?/i);
   const alcohol = pct && Number(pct[1].replace(",", ".")) >= 5 && Number(pct[1].replace(",", ".")) <= 23 ? pct[1].replace(",", ".") : "";
