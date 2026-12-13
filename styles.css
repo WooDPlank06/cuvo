@@ -163,7 +163,8 @@ tfoot td { font-weight: 600; }
 .seg button.active { background: var(--accent); color: #fff; }
 .scan-area { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 4/3; display: flex; align-items: center; justify-content: center; }
 .scan-area video, .scan-area img { width: 100%; height: 100%; object-fit: contain; }
-.scan-frame { position: absolute; inset: 12% 22%; border: 2px dashed rgba(255,255,255,.55); border-radius: 10px; pointer-events: none; }
+.scan-area video { object-fit: cover; } /* le cadre correspond exactement à ce qui est lu */
+.scan-frame { position: absolute; inset: 8% 26%; box-shadow: 0 0 0 100vmax rgba(0,0,0,.35); border: 2px dashed rgba(255,255,255,.55); border-radius: 10px; pointer-events: none; }
 .progress { height: 4px; background: var(--chip); border-radius: 2px; overflow: hidden; margin: .5rem 0; }
 .progress div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 pre { white-space: pre-wrap; font-size: .8rem; background: var(--bg); padding: .6rem; border-radius: 8px; max-height: 160px; overflow: auto; }
@@ -381,3 +382,7 @@ h3 { font-family: var(--serif); font-size: 1.05rem; margin: 1rem 0 .4rem; }
   .tabs .tl-x { display: none; }
   .modal .btn-row.end .btn { flex: 1 1 auto; justify-content: center; }
 }
+.scan-fields { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); margin: .4rem 0 .2rem; }
+.scan-area img:not([hidden]) ~ .scan-frame { display: none; }
+@media (max-width: 640px) { .scan-frame { inset: 7% 14%; } }
+.scan-area { margin: 0 auto; }

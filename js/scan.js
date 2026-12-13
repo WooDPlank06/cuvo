@@ -13,36 +13,135 @@ async function getWorker(onProgress) {
   return worker;
 }
 
-// Agrandit, passe en niveaux de gris et étire le contraste : nettement meilleur OCR sur les étiquettes.
-export function preprocess(source, maxW = 1600) {
-  const w0 = source.videoWidth || source.naturalWidth || source.width;
-  const h0 = source.videoHeight || source.naturalHeight || source.height;
-  const scale = Math.min(1, maxW / w0) * (w0 < 900 ? 1.6 : 1);
+// ------------------------------------------------------------------ pré-traitement
+const dims = (s) => [s.videoWidth || s.naturalWidth || s.width, s.videoHeight || s.naturalHeight || s.height];
+
+// Découpe (rect en fractions de l'image), rotation (0/90/180/270) et mise à l'échelle :
+// on vise ~2000 px sur le grand côté, pour que les petits caractères dépassent 20 px de haut.
+export function prepare(source, { rect = null, rotate = 0, target = 2000 } = {}) {
+  const [w0, h0] = dims(source);
+  const r = rect || { x: 0, y: 0, w: 1, h: 1 };
+  const sx = r.x * w0, sy = r.y * h0, sw = r.w * w0, sh = r.h * h0;
+  const k = Math.min(3, target / Math.max(sw, sh));
+  const cw = Math.round(sw * k), ch = Math.round(sh * k);
   const c = document.createElement("canvas");
-  c.width = Math.round(w0 * scale); c.height = Math.round(h0 * scale);
+  const side = rotate % 180 !== 0;
+  c.width = side ? ch : cw; c.height = side ? cw : ch;
   const ctx = c.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(source, 0, 0, c.width, c.height);
-  const img = ctx.getImageData(0, 0, c.width, c.height);
-  const d = img.data;
-  let min = 255, max = 0;
-  for (let i = 0; i < d.length; i += 4) {
-    const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-    d[i] = g; if (g < min) min = g; if (g > max) max = g;
-  }
-  const span = Math.max(1, max - min);
-  for (let i = 0; i < d.length; i += 4) {
-    const v = ((d[i] - min) / span) * 255;
-    d[i] = d[i + 1] = d[i + 2] = v;
-  }
-  ctx.putImageData(img, 0, 0);
+  ctx.imageSmoothingQuality = "high";
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((rotate * Math.PI) / 180);
+  ctx.drawImage(source, sx, sy, sw, sh, -cw / 2, -ch / 2, cw, ch);
   return c;
 }
 
+// Niveaux de gris + étirement du contraste par percentiles (ignore reflets et zones très sombres).
+function grayStretch(c) {
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  const img = ctx.getImageData(0, 0, c.width, c.height), d = img.data;
+  const g = new Uint8ClampedArray(c.width * c.height), hist = new Uint32Array(256);
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) { const v = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000; g[p] = v; hist[g[p]]++; }
+  const n = g.length; let lo = 0, hi = 255, acc = 0;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > n * 0.02) { lo = v; break; } }
+  acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > n * 0.02) { hi = v; break; } }
+  const span = Math.max(1, hi - lo);
+  for (let p = 0; p < n; p++) g[p] = Math.max(0, Math.min(255, ((g[p] - lo) / span) * 255));
+  return g;
+}
+function toCanvas(g, w, h) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const ctx = c.getContext("2d"), img = ctx.createImageData(w, h), d = img.data;
+  for (let p = 0, i = 0; p < g.length; p++, i += 4) { d[i] = d[i + 1] = d[i + 2] = g[p]; d[i + 3] = 255; }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+export function grayVariant(c) { return toCanvas(grayStretch(c), c.width, c.height); }
+
+// Seuillage adaptatif (Sauvola) : sépare le texte du fond même avec un éclairage inégal,
+// des dorures ou le reflet d'une bouteille arrondie.
+export function binaryVariant(c) {
+  const w = c.width, h = c.height, g = grayStretch(c);
+  const S = new Float64Array((w + 1) * (h + 1)), Q = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let rs = 0, rq = 0;
+    for (let x = 0; x < w; x++) {
+      const v = g[y * w + x]; rs += v; rq += v * v;
+      S[(y + 1) * (w + 1) + x + 1] = S[y * (w + 1) + x + 1] + rs;
+      Q[(y + 1) * (w + 1) + x + 1] = Q[y * (w + 1) + x + 1] + rq;
+    }
+  }
+  const r = Math.max(8, Math.round(Math.min(w, h) / 40)), out = new Uint8ClampedArray(w * h);
+  // Texte clair sur fond sombre ? On inverse pour que Tesseract voie toujours du noir sur blanc.
+  let mean = 0; for (let p = 0; p < g.length; p += 7) mean += g[p]; mean /= Math.ceil(g.length / 7);
+  const inv = mean < 110;
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), n = (y1 - y0) * (x1 - x0);
+      const a = (y1 * (w + 1) + x1), b = (y0 * (w + 1) + x1), cc = (y1 * (w + 1) + x0), dd = (y0 * (w + 1) + x0);
+      const m = (S[a] - S[b] - S[cc] + S[dd]) / n, sd = Math.sqrt(Math.max(0, (Q[a] - Q[b] - Q[cc] + Q[dd]) / n - m * m));
+      const v = inv ? 255 - g[y * w + x] : g[y * w + x], mm = inv ? 255 - m : m;
+      out[y * w + x] = v > mm * (1 + 0.2 * (sd / 128 - 1)) ? 255 : 0;
+    }
+  }
+  return toCanvas(out, w, h);
+}
+
+// Ancien nom conservé (pré-traitement simple).
+export function preprocess(source, maxW = 1600) { return grayVariant(prepare(source, { target: maxW })); }
+
+// ------------------------------------------------------------------ OCR
+// Garde les mots lus avec une confiance suffisante, ligne par ligne (élimine « 4 & ; ! ' »).
+function cleanText(data) {
+  const lines = [];
+  for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+    const ws = (l.words || []).filter((w) => w.confidence >= 45 && /[\p{L}\p{N}]/u.test(w.text) && !(w.text.length === 1 && !/\d/.test(w.text)));
+    if (ws.length) lines.push(ws.map((w) => w.text).join(" "));
+  }
+  return lines.length ? lines.join("\n") : (data.text || "");
+}
+async function pass(w, canvas, psm) {
+  await w.setParameters({ tessedit_pageseg_mode: String(psm), preserve_interword_spaces: "1" });
+  const { data } = await w.recognize(canvas, {}, { text: true, blocks: true });
+  return { text: cleanText(data), raw: data.text || "", confidence: data.confidence || 0 };
+}
+
+// Plusieurs lectures (contraste, seuillage, recadrage central, rotations), la plus « vinicole » l'emporte.
+// rect : zone du cadre de visée (fractions de l'image) ; scoreFn : note d'un texte (dictionnaires du vin).
+export async function readLabel(source, onProgress, { rect = null, scoreFn = null } = {}) {
+  const w = await getWorker(onProgress);
+  const score = (r) => (scoreFn ? scoreFn(r.text, r.raw) : 0) + r.confidence / 40;
+  const plans = [
+    { label: "contraste", rect, rotate: 0, variant: grayVariant, psm: 11 },
+    { label: "seuillage", rect, rotate: 0, variant: binaryVariant, psm: 11 },
+    { label: "bloc", rect, rotate: 0, variant: grayVariant, psm: 3 },
+    { label: "centre", rect: rect ? null : { x: 0.18, y: 0.1, w: 0.64, h: 0.8 }, rotate: 0, variant: binaryVariant, psm: 11 },
+    { label: "rotation 90°", rect, rotate: 90, variant: grayVariant, psm: 11 },
+    { label: "rotation 270°", rect, rotate: 270, variant: grayVariant, psm: 11 },
+  ];
+  let best = null;
+  const all = [];
+  for (let i = 0; i < plans.length; i++) {
+    const pl = plans[i];
+    if (pl.label === "centre" && !pl.rect) continue;
+    onProgress && onProgress(i / plans.length, `lecture ${i + 1}/${plans.length} (${pl.label})`);
+    const r = await pass(w, pl.variant(prepare(source, pl)), pl.psm);
+    r.variant = pl.label; r.score = score(r); all.push(r);
+    if (!best || r.score > best.score) best = r;
+    // Assez d'indices (millésime + appellation ou cépage…) : inutile de continuer.
+    if (scoreFn && best.score >= 14 && i >= 1) break;
+    if (i >= 3 && best.score >= 7) break; // les rotations ne servent que si rien n'a été lu
+  }
+  onProgress && onProgress(1, "terminé");
+  // Les autres lectures servent à compléter les champs manquants (ex. millésime lu sur une seule).
+  return { ...best, others: all.filter((r) => r !== best).sort((a, b) => b.score - a.score), thumb: thumbnail(source) };
+}
+
+// Lecture simple d'un document (facture) : une passe, mise en page en blocs.
 export async function ocr(source, onProgress) {
   const w = await getWorker(onProgress);
-  const canvas = preprocess(source);
-  const { data } = await w.recognize(canvas);
-  return { text: data.text || "", confidence: data.confidence || 0, thumb: thumbnail(source) };
+  const r = await pass(w, grayVariant(prepare(source, { target: 2400 })), 3);
+  return { ...r, text: r.raw || r.text, thumb: thumbnail(source) };
 }
 
 export function thumbnail(source, size = 160) {

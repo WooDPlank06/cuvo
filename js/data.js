@@ -159,9 +159,33 @@ export const KNOWN_APPELLATIONS = [
   "Beaujolais", "Morgon", "Moulin-à-Vent", "Fleurie", "Brouilly", "Juliénas",
   "Châteauneuf-du-Pape", "Gigondas", "Vacqueyras", "Côte-Rôtie", "Hermitage", "Crozes-Hermitage", "Saint-Joseph", "Cornas", "Condrieu", "Côtes du Rhône", "Tavel",
   "Sancerre", "Pouilly-Fumé", "Menetou-Salon", "Muscadet", "Vouvray", "Savennières", "Chinon", "Bourgueil", "Saumur-Champigny", "Anjou",
-  "Alsace", "Champagne", "Crémant", "Jura", "Château-Chalon", "Madiran", "Cahors", "Jurançon", "Bandol", "Côtes de Provence", "Languedoc", "Pic Saint-Loup", "Corbières", "Minervois",
+  "Alsace", "Champagne", "Crémant", "Château-Chalon", "Madiran", "Cahors", "Jurançon", "Bandol", "Côtes de Provence", "Languedoc", "Pic Saint-Loup", "Corbières", "Minervois",
   "Savoie", "Patrimonio", "Ajaccio", "Banyuls", "Maury", "Coteaux du Layon", "Monbazillac", "Saint-Chinian",
   "Rioja", "Ribera del Duero", "Chianti", "Barolo", "Barbaresco", "Brunello di Montalcino", "Porto",
+  // Compléments (reconnaissance d'étiquettes)
+  "Côtes du Jura", "Arbois", "L'Étoile", "Crémant du Jura", "Macvin du Jura", "Arbois Pupillin",
+  "Listrac-Médoc", "Moulis", "Lalande-de-Pomerol", "Fronsac", "Canon-Fronsac", "Côtes de Bourg", "Blaye", "Côtes de Castillon", "Montagne-Saint-Émilion", "Lussac-Saint-Émilion", "Loupiac", "Cadillac", "Sainte-Croix-du-Mont",
+  "Chablis Premier Cru", "Chablis Grand Cru", "Petit Chablis", "Aloxe-Corton", "Savigny-lès-Beaune", "Chorey-lès-Beaune", "Santenay", "Saint-Aubin", "Auxey-Duresses", "Monthélie", "Saint-Romain", "Pernand-Vergelesses", "Ladoix", "Fixin", "Marsannay", "Morey-Saint-Denis", "Clos de Vougeot", "Vougeot", "Rully", "Montagny", "Saint-Véran", "Viré-Clessé", "Mâcon-Villages", "Bourgogne Aligoté", "Hautes-Côtes de Nuits", "Hautes-Côtes de Beaune", "Irancy", "Crémant de Bourgogne",
+  "Saint-Amour", "Chénas", "Chiroubles", "Régnié", "Côte de Brouilly", "Beaujolais-Villages",
+  "Saint-Péray", "Côtes du Rhône Villages", "Rasteau", "Cairanne", "Lirac", "Ventoux", "Luberon", "Costières de Nîmes", "Beaumes-de-Venise", "Vinsobres", "Grignan-les-Adhémar",
+  "Pouilly-sur-Loire", "Quincy", "Reuilly", "Touraine", "Montlouis-sur-Loire", "Saumur", "Saint-Nicolas-de-Bourgueil", "Anjou Villages", "Quarts de Chaume", "Bonnezeaux", "Crémant de Loire", "Muscadet Sèvre et Maine", "Cheverny", "Jasnières",
+  "Crémant d'Alsace", "Alsace Grand Cru",
+  "Bergerac", "Pécharmant", "Gaillac", "Fronton", "Marcillac", "Irouléguy", "Pacherenc du Vic-Bilh", "Saint-Mont", "Buzet", "Côtes de Gascogne",
+  "Coteaux d'Aix-en-Provence", "Cassis", "Palette", "Bellet", "Les Baux-de-Provence",
+  "Faugères", "Fitou", "La Clape", "Terrasses du Larzac", "Picpoul de Pinet", "Limoux", "Blanquette de Limoux", "Collioure", "Côtes du Roussillon", "Côtes du Roussillon Villages", "Rivesaltes", "Muscat de Rivesaltes", "Muscat de Frontignan",
+  "Vin de Savoie", "Roussette de Savoie", "Apremont", "Chignin", "Seyssel", "Crépy",
+  "Prosecco", "Valpolicella", "Amarone della Valpolicella", "Soave", "Montepulciano d'Abruzzo", "Vino Nobile di Montepulciano", "Bolgheri", "Etna", "Priorat", "Rías Baixas", "Cava", "Jerez", "Douro", "Vinho Verde", "Mosel", "Rheingau", "Napa Valley", "Mendoza",
+];
+
+// Cépages : nom, couleur la plus probable du vin.
+export const GRAPE_COLORS = [
+  ["Chardonnay", "blanc"], ["Savagnin", "blanc"], ["Sauvignon blanc", "blanc"], ["Sauvignon", "blanc"], ["Chenin", "blanc"], ["Riesling", "blanc"], ["Gewurztraminer", "blanc"],
+  ["Pinot gris", "blanc"], ["Pinot blanc", "blanc"], ["Viognier", "blanc"], ["Sémillon", "blanc"], ["Muscadelle", "blanc"], ["Melon de Bourgogne", "blanc"], ["Aligoté", "blanc"],
+  ["Marsanne", "blanc"], ["Roussanne", "blanc"], ["Vermentino", "blanc"], ["Rolle", "blanc"], ["Picpoul", "blanc"], ["Jacquère", "blanc"], ["Altesse", "blanc"], ["Gros manseng", "blanc"], ["Petit manseng", "blanc"],
+  ["Sylvaner", "blanc"], ["Muscat", "blanc"], ["Grüner Veltliner", "blanc"], ["Albariño", "blanc"], ["Colombard", "blanc"], ["Ugni blanc", "blanc"],
+  ["Pinot noir", "rouge"], ["Gamay", "rouge"], ["Poulsard", "rouge"], ["Ploussard", "rouge"], ["Trousseau", "rouge"], ["Merlot", "rouge"], ["Cabernet sauvignon", "rouge"], ["Cabernet franc", "rouge"],
+  ["Syrah", "rouge"], ["Shiraz", "rouge"], ["Grenache", "rouge"], ["Mourvèdre", "rouge"], ["Carignan", "rouge"], ["Cinsault", "rouge"], ["Malbec", "rouge"], ["Côt", "rouge"], ["Tannat", "rouge"],
+  ["Petit verdot", "rouge"], ["Mondeuse", "rouge"], ["Nebbiolo", "rouge"], ["Sangiovese", "rouge"], ["Tempranillo", "rouge"], ["Zinfandel", "rouge"], ["Pinotage", "rouge"], ["Négrette", "rouge"], ["Fer servadou", "rouge"],
 ];
 
 const REGION_OF = [
@@ -170,7 +194,7 @@ const REGION_OF = [
   [/beaujolais|morgon|moulin|fleurie|brouilly|juli[ée]nas/i, "Beaujolais"],
   [/ch[âa]teauneuf|gigondas|vacqueyras|r[ôo]tie|hermitage|joseph|cornas|condrieu|rh[ôo]ne|tavel/i, "Rhône"],
   [/sancerre|pouilly-fum|menetou|muscadet|vouvray|savenni|chinon|bourgueil|saumur|anjou|layon/i, "Loire"],
-  [/alsace/i, "Alsace"], [/champagne/i, "Champagne"], [/jura|chalon/i, "Jura"],
+  [/alsace/i, "Alsace"], [/champagne/i, "Champagne"], [/jura|chalon|arbois|l'[ée]toile/i, "Jura"],
   [/madiran|cahors|juran[çc]on|monbazillac|bergerac|gaillac/i, "Sud-Ouest"], [/bandol|provence/i, "Provence"],
   [/languedoc|pic saint|corbi|minervois|chinian|banyuls|maury|roussillon|faug[èe]res/i, "Languedoc-Roussillon"],
   [/savoie|apremont|chignin|mondeuse|jacqu[èe]re/i, "Savoie"], [/corse|patrimonio|ajaccio/i, "Corse"],
@@ -182,38 +206,148 @@ export function regionFor(text) {
   return "";
 }
 
-export function guessColor(text, appellation) {
+export function guessColor(text, appellation, fallback = "rouge") {
   const t = text.toLowerCase();
-  if (/champagne|cr[ée]mant|brut|m[ée]thode traditionnelle|p[ée]tillant/.test(t)) return "effervescent";
+  if (/champagne|cr[ée]mant|brut\b|m[ée]thode traditionnelle|p[ée]tillant|mousseux|prosecco|\bcava\b/.test(t)) return "effervescent";
   if (/ros[ée]\b|tavel/.test(t)) return "rose";
-  if (/sauternes|barsac|liquoreux|moelleux|vendanges tardives|grains nobles|porto/.test(t)) return "liquoreux";
-  if (/blanc|white|chardonnay|sauvignon|riesling|chenin|viognier|gewurz|chablis|meursault|montrachet|sancerre|muscadet|condrieu|pouilly/.test(t)) return "blanc";
-  if (/rouge|red|merlot|cabernet|syrah|pinot noir|grenache|malbec/.test(t)) return "rouge";
+  if (/sauternes|barsac|liquoreux|moelleux|vendanges tardives|grains nobles|porto|vin de paille|vin jaune|macvin/.test(t)) return /vin jaune/.test(t) ? "blanc" : "liquoreux";
+  if (/\bblanc\b|white|chardonnay|sauvignon|riesling|chenin|viognier|gewurz|savagnin|chablis|meursault|montrachet|sancerre|muscadet|condrieu|pouilly/.test(t)) return "blanc";
+  if (/\brouge\b|\bred\b|merlot|cabernet|syrah|pinot noir|grenache|malbec|gamay|poulsard|trousseau/.test(t)) return "rouge";
   if (/chablis|meursault|sancerre|muscadet|condrieu/i.test(appellation || "")) return "blanc";
-  return "rouge";
+  return fallback;
 }
 
-export function heuristicParseLabel(raw) {
-  const text = raw.replace(/[|_]/g, " ").replace(/\s+\n/g, "\n");
-  const lines = text.split("\n").map((l) => l.trim()).filter((l) => l.length > 2);
+// ---------- Lecture d'étiquette tolérante aux erreurs d'OCR ----------
+// Le texte est normalisé (majuscules, sans accents) et comparé mot à mot aux dictionnaires
+// (appellations, cépages, couleurs) avec une distance d'édition proportionnelle à la longueur.
+const fold = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
+const toks = (s) => fold(s).replace(/[’`]/g, "'").split(/[^A-Z0-9']+/).filter(Boolean);
+function lev(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (cur[j] < best) best = cur[j];
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// Corrige les confusions classiques de l'OCR dans les nombres (O→0, I/l→1, S→5, B→8, Z→2).
+const digitize = (w) => w.replace(/[OQD]/g, "0").replace(/[IL|!]/g, "1").replace(/S/g, "5").replace(/B/g, "8").replace(/Z/g, "2");
+
+// Cherche une expression (1 à 5 mots) dans une liste de mots ; renvoie les positions trouvées.
+function findPhrase(words, phrase, loose = false) {
+  const pw = toks(phrase);
+  const target = pw.join(" ");
+  const max = loose ? Math.ceil(target.length / 4) : target.length <= 4 ? 0 : target.length <= 7 ? 1 : Math.min(3, Math.floor(target.length / 5));
+  const hits = [];
+  for (let i = 0; i + pw.length <= words.length; i++) {
+    for (const span of new Set([pw.length, pw.length - 1, pw.length + 1])) { // mots collés ou coupés par l'OCR
+      if (span < 1 || i + span > words.length) continue;
+      const cand = words.slice(i, i + span).join(" ");
+      const d = Math.min(lev(cand, target, max), lev(cand.replace(/ /g, ""), target.replace(/ /g, ""), max));
+      if (d <= max) { hits.push({ at: i, len: span, d }); break; }
+    }
+  }
+  return hits;
+}
+
+const COLOR_WORDS = [["BLANC", "blanc"], ["BLANCS", "blanc"], ["WHITE", "blanc"], ["ROUGE", "rouge"], ["ROUGES", "rouge"], ["RED", "rouge"], ["ROSE", "rose"],
+  ["BRUT", "effervescent"], ["CREMANT", "effervescent"], ["MOUSSEUX", "effervescent"], ["PETILLANT", "effervescent"], ["EXTRA BRUT", "effervescent"],
+  ["MOELLEUX", "liquoreux"], ["LIQUOREUX", "liquoreux"], ["VENDANGES TARDIVES", "liquoreux"], ["VIN DE PAILLE", "liquoreux"], ["VIN JAUNE", "blanc"]];
+const PRODUCER_RE = /^(CHATEAU|CH\.|DOMAINE|DOM\.|CAVEAU|CAVE|CAVES|CLOS|MAISON|MAS|CELLIER|VIGNERONS|FRUITIERE|BODEGA|BODEGAS|TENUTA|WEINGUT|QUINTA|ESTATE|MANOIR|PRIEURE|ABBAYE|COUVENT|LES VIGNERONS)$/;
+const CUVEE_RE = /CUVEE|RESERVE|VIEILLES VIGNES|PREMIER CRU|1ER CRU|GRAND CRU|SELECTION|PRESTIGE|TRADITION/;
+
+// extra : texte brut complet de l'OCR (mots peu sûrs compris), utilisé seulement pour confirmer un indice.
+// Appellations qui ne produisent (presque) qu'une couleur : sert seulement si l'étiquette ne la dit pas.
+const APPELLATION_COLOR = [
+  [/^(pauillac|margaux|saint-julien|saint-est[èe]phe|pomerol|lalande|saint-[ée]milion|montagne|lussac|m[ée]doc|haut-m[ée]doc|listrac|moulis|fronsac|canon-fronsac|c[ôo]tes de castillon)/i, "rouge"],
+  [/^(morgon|fleurie|brouilly|c[ôo]te de brouilly|juli[ée]nas|moulin-[àa]-vent|ch[ée]nas|chiroubles|r[ée]gni[ée]|saint-amour|c[ôo]te-r[ôo]tie|cornas|madiran|cahors|bourgueil|saint-nicolas|pommard|volnay|gevrey|chambolle|vosne|morey|clos de vougeot|irancy|p[ée]charmant|fitou|barolo|barbaresco|brunello|chianti|amarone|valpolicella|ribera|priorat|vino nobile|bolgheri)/i, "rouge"],
+  [/^(chablis|petit chablis|muscadet|pouilly-fum|pouilly-fuiss|pouilly-sur|condrieu|savenni|meursault|puligny|picpoul|saint-v[ée]ran|vir[ée]-cless|entre-deux-mers|bourgogne aligot|soave|r[íi]as baixas|vinho verde|jasni|crépy|roussette|apremont|chignin|seyssel)/i, "blanc"],
+  [/^(sauternes|barsac|coteaux du layon|quarts de chaume|bonnezeaux|monbazillac|loupiac|cadillac|sainte-croix|banyuls|maury|rivesaltes|muscat de|beaumes|porto|macvin|jerez)/i, "liquoreux"],
+  [/^(tavel)/i, "rose"],
+];
+
+export function heuristicParseLabel(raw, extra = "") {
+  const lines = String(raw || "").split("\n").map((l) => l.replace(/[|_~«»"“”]/g, " ").replace(/\s+/g, " ").trim()).filter((l) => /[A-Za-zÀ-ÿ0-9]{2}/.test(l));
+  const lineToks = lines.map(toks);
+  const words = lineToks.flat();
+  const allWords = words.concat(toks(extra));
   const flat = lines.join(" ");
-  const years = [...flat.matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map((m) => +m[1]).filter((y) => y <= new Date().getFullYear());
-  const vintage = years.length ? years[0] : "";
-  const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-  const nflat = norm(flat);
-  // Plus longue appellation trouvée (ex. "Haut-Médoc" avant "Médoc").
-  const appellation = KNOWN_APPELLATIONS.filter((a) => nflat.includes(norm(a))).sort((a, b) => b.length - a.length)[0] || "";
-  const domLine = lines.find((l) => /ch[âa]teau|domaine|clos|maison|cave|mas\b|bodega|tenuta|weingut/i.test(l)) || "";
-  const domaine = domLine.replace(/[^\p{L}\p{N}' \-]/gu, "").trim();
-  const cuvee = lines.find((l) => /cuv[ée]e|r[ée]serve|vieilles vignes|premier cru|1er cru|grand cru/i.test(l)) || "";
-  const pct = flat.match(/(\d{1,2}[.,]?\d?)\s?%\s?vol/i);
-  return {
-    name: (cuvee || domaine || lines[0] || "").slice(0, 80),
-    domaine: domaine.slice(0, 80),
-    appellation,
-    region: regionFor(appellation || flat),
-    color: guessColor(flat, appellation),
-    vintage,
-    alcohol: pct ? pct[1].replace(",", ".") : "",
-  };
+  const isAddress = (i) => /\b\d{5}\b/.test(lines[i]) || /\b(RUE|ROUTE|CHEMIN|BP|CEDEX|TEL|WWW)\b/.test(fold(lines[i]));
+
+  // Millésime : années plausibles, y compris lues avec des lettres (2O22) ; la plus fréquente l'emporte.
+  const now = new Date().getFullYear(), yc = {};
+  words.forEach((w) => { if (/^[0-9OQDILSBZ|!]{4}$/.test(w) && /\d{2}/.test(w)) { const y = Number(digitize(w)); if (y >= 1950 && y <= now) yc[y] = (yc[y] || 0) + 1; } });
+  lines.forEach((l, i) => { if (isAddress(i)) toks(l).forEach((w) => { const y = Number(digitize(w)); if (yc[y] && /\d{5}/.test(l)) yc[y] -= 0.5; }); });
+  const vintage = Number(Object.entries(yc).sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0]) || "";
+
+  // Appellation : meilleure correspondance (répétée, longue, sur une ligne « Appellation … Contrôlée », hors adresse).
+  let appellation = "", best = 0;
+  for (const a of KNOWN_APPELLATIONS) {
+    let score = 0;
+    lineToks.forEach((lt, i) => {
+      for (const h of findPhrase(lt, a)) {
+        let sc = 2 + toks(a).join("").length / 6 - h.d * 0.8;
+        if (/APPELLATION|CONTROLEE|PROTEGEE|AOC|AOP|DOC/.test(fold(lines[i]))) sc += 2;
+        if (isAddress(i)) sc = 0; // village du domaine dans l'adresse, pas l'appellation
+        score += Math.max(0, sc);
+      }
+    });
+    if (score > best) { best = score; appellation = a; }
+  }
+  // Appellation tronquée par l'OCR (« CÔTES DL… ») : début reconnu sur une ligne et dernier mot présent ailleurs (ex. JURA dans l'adresse).
+  if (!appellation || best < 3) {
+    for (const a of KNOWN_APPELLATIONS) {
+      const pw = toks(a); if (pw.length < 3) continue;
+      const head = pw.slice(0, -1).join(" "), last = pw[pw.length - 1];
+      if (last.length < 4 || !allWords.some((w) => lev(w, last, 1) <= 1)) continue;
+      let sc = 0;
+      lineToks.forEach((lt, i) => { if (!isAddress(i) && findPhrase(lt, head, true).length) sc += 1; });
+      if (sc && sc * 2.5 > best) { best = sc * 2.5; appellation = a; }
+    }
+  }
+
+  // Cépages, couleur
+  const grapes = GRAPE_COLORS.filter(([g]) => findPhrase(words, g).length).map(([g]) => g);
+  const grapesClean = grapes.filter((g) => !grapes.some((o) => o !== g && o.startsWith(g))); // « Sauvignon blanc » plutôt que « Sauvignon »
+  let color = "";
+  for (const [w, c] of COLOR_WORDS) if (findPhrase(words, w).length) { color = c; break; }
+  if (!color && grapesClean.length) color = GRAPE_COLORS.find(([g]) => g === grapesClean[0])[1];
+  if (!color) color = guessColor(fold(flat).toLowerCase() + " " + (appellation || "").toLowerCase(), appellation, "");
+  if (/champagne|cr[ée]mant|prosecco|cava/i.test(appellation)) color = "effervescent";
+  if (!color && appellation) color = APPELLATION_COLOR.find(([re]) => re.test(appellation))?.[1] || "";
+
+  // Producteur : ligne commençant (ou contenant) un mot-clé de producteur, sans l'adresse.
+  let domaine = "";
+  for (let i = 0; i < lines.length && !domaine; i++) {
+    const t = lineToks[i];
+    const k = t.findIndex((w, j) => PRODUCER_RE.test(w) || (w.length >= 5 && ["CHATEAU", "DOMAINE", "CAVEAU"].some((x) => lev(w, x, 1) <= 1)));
+    if (k < 0) continue;
+    const orig = lines[i].split(/\s+/);
+    const start = Math.max(0, orig.length - t.length + k);
+    domaine = orig.slice(start).join(" ").replace(/\b\d{5}\b.*$/, "").replace(/[^\p{L}\p{N}' .-]/gu, "").replace(/\s+/g, " ").trim();
+    if (domaine.split(" ").length < 2) domaine = "";
+  }
+  domaine = domaine.split(" ").slice(0, 6).join(" ").toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (m) => m.toUpperCase());
+  const cuveeLine = lines.find((l) => CUVEE_RE.test(fold(l)));
+  const name = (cuveeLine ? cuveeLine.replace(/[^\p{L}\p{N}' .-]/gu, "").trim() : grapesClean[0] || appellation || domaine || "").slice(0, 80);
+  const pct = flat.match(/(\d{1,2}(?:[.,]\d)?)\s?%\s?(?:vol|alc)?/i);
+  const alcohol = pct && Number(pct[1].replace(",", ".")) >= 5 && Number(pct[1].replace(",", ".")) <= 23 ? pct[1].replace(",", ".") : "";
+  const regionWord = ["Bordeaux", "Bourgogne", "Jura", "Alsace", "Champagne", "Loire", "Rhône", "Provence", "Languedoc", "Savoie", "Corse", "Beaujolais"].find((r) => findPhrase(allWords, r).length);
+  const region = regionFor(appellation) || (regionWord ? regionFor(regionWord) || regionWord : "");
+  const found = [vintage, appellation, color, grapesClean.length, domaine, alcohol].filter(Boolean).length;
+  return { name, domaine: domaine.slice(0, 80), appellation, region, color, vintage, grapes: grapesClean.join(", "), alcohol, found };
+}
+
+// Note de « vraisemblance » d'un texte OCR comme étiquette de vin (sert à choisir la meilleure lecture).
+export function labelScore(text, extra = "") {
+  const p = heuristicParseLabel(text, extra);
+  const real = toks(text).filter((w) => w.length >= 3 && /[AEIOUY]/.test(w) && !/(.)\1\1/.test(w)).length;
+  return (p.vintage ? 3 : 0) + (p.appellation ? 4 : 0) + (p.color ? 1.5 : 0) + (p.grapes ? 2.5 : 0) + (p.domaine ? 2 : 0) + (p.alcohol ? 1 : 0) + Math.min(real, 25) * 0.15;
 }

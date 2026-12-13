@@ -1,6 +1,6 @@
-import { COLORS, STATUS, gardeWindow, gardeStatus, defaultGarde, rulePairing, heuristicParseLabel, regionFor, KNOWN_APPELLATIONS } from "./data.js";
+import { COLORS, STATUS, gardeWindow, gardeStatus, defaultGarde, rulePairing, heuristicParseLabel, labelScore, regionFor, KNOWN_APPELLATIONS } from "./data.js";
 import { WEBLLM_MODELS, llmLabel, loadWebLLM, webllmReady, webgpuAvailable, llmParseLabel, llmPairing, llmAsk, llmParseInvoice } from "./llm.js";
-import { ocr, fileToImage, startCamera, stopCamera, thumbnail } from "./scan.js";
+import { ocr, readLabel, fileToImage, startCamera, stopCamera, thumbnail } from "./scan.js";
 import { consumption, purchaseAdvice, timeline, monthlyDrinks, MOODS, moodPicks } from "./insights.js";
 import { REGIONS, GRAPES, mapSvg } from "./guide.js";
 import { readSheet, writeXlsx, guessMapping, rowsToWines, winesToRows, parseInvoice, FIELD_LABELS } from "./importer.js";
@@ -207,7 +207,8 @@ function fillFilters() {
   const fc = $("#fColor"), fs = $("#fStatus");
   fc.innerHTML = `<option value="">Toutes couleurs</option>` + Object.entries(COLORS).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join("");
   fs.innerHTML = `<option value="">Tous états</option>` + Object.entries(STATUS).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join("");
-  $("#wineForm [name=color]").innerHTML = Object.entries(COLORS).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join("");
+  $("#wineForm [name=color]").innerHTML = `<option value="" disabled>— à préciser —</option>` + Object.entries(COLORS).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join("");
+  $("#wineForm [name=color]").required = true;
   $("#appList").innerHTML = KNOWN_APPELLATIONS.map((a) => `<option value="${esc(a)}">`).join("");
 }
 function refreshRegionFilter() {
@@ -497,9 +498,10 @@ $("#btnShot").onclick = async () => {
   const v = $("#scanVideo");
   const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
   c.getContext("2d").drawImage(v, 0, 0);
+  const rect = frameRect(v);
   $("#scanPreview").src = c.toDataURL("image/jpeg", 0.9); $("#scanPreview").hidden = false; v.hidden = true;
   stopCamera(); stopQrLoop(); $("#btnShot").disabled = true;
-  await runScan(c);
+  await runScan(c, rect);
 };
 $("#scanFile").onchange = async (e) => {
   const file = e.target.files[0]; if (!file) return;
@@ -510,26 +512,57 @@ $("#scanFile").onchange = async (e) => {
   e.target.value = "";
 };
 
-async function runScan(source) {
+// Zone du cadre de visée exprimée en fractions de l'image vidéo (la vidéo remplit la zone, object-fit: cover),
+// avec une petite marge : l'OCR ne lit que l'étiquette, pas le décor autour.
+function frameRect(v) {
+  const area = $(".scan-area").getBoundingClientRect(), fr = $(".scan-frame").getBoundingClientRect();
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || !area.width) return null;
+  const k = Math.max(area.width / vw, area.height / vh);          // échelle « cover »
+  const ox = (vw * k - area.width) / 2, oy = (vh * k - area.height) / 2; // parties de la vidéo hors champ
+  const m = 0.06;
+  const x = Math.max(0, (fr.left - area.left + ox) / (vw * k) - m), y = Math.max(0, (fr.top - area.top + oy) / (vh * k) - m);
+  const x2 = Math.min(1, (fr.right - area.left + ox) / (vw * k) + m), y2 = Math.min(1, (fr.bottom - area.top + oy) / (vh * k) + m);
+  return { x, y, w: x2 - x, h: y2 - y };
+}
+
+// Combine les lectures : la meilleure d'abord, les autres complètent les champs vides.
+function parseReadings(res) {
+  const parsed = heuristicParseLabel(res.text, res.raw);
+  for (const o of res.others || []) {
+    const p = heuristicParseLabel(o.text, o.raw);
+    for (const k of Object.keys(p)) if ((parsed[k] === "" || parsed[k] == null) && p[k] !== "" && p[k] != null) parsed[k] = p[k];
+  }
+  if (!parsed.region && parsed.appellation) parsed.region = regionFor(parsed.appellation);
+  if (parsed.name === parsed.appellation && parsed.grapes) parsed.name = parsed.grapes.split(",")[0];
+  delete parsed.found;
+  return parsed;
+}
+
+async function runScan(source, rect = null) {
   const status = $("#scanStatus"), bar = $("#scanProgress");
   try { const t = await readQr(source); if (t && handleQr(t)) return; } catch {}
   status.textContent = "Lecture de l'étiquette (le premier scan télécharge le moteur OCR)…";
   let res;
   try {
-    res = await ocr(source, (p, s) => { bar.style.width = Math.round(p * 100) + "%"; status.textContent = `OCR : ${s}…`; });
+    res = await readLabel(source, (p, s) => { bar.style.width = Math.round(p * 100) + "%"; status.textContent = `OCR : ${s}…`; }, { rect, scoreFn: labelScore });
   } catch (e) { status.textContent = "Échec de l'OCR : " + e.message; return; }
   $("#ocrText").textContent = res.text || "(rien lu)"; $("#ocrDetails").hidden = false;
-  let parsed = heuristicParseLabel(res.text);
+  let parsed = parseReadings(res);
   if (state.settings.llmProvider !== "rules" && res.text.trim()) {
     status.textContent = `Analyse par ${llmLabel(state.settings)}…`;
     try {
       const j = await llmParseLabel(state.settings, res.text, parsed, { onProgress: (p, t) => { bar.style.width = Math.round(p * 100) + "%"; status.textContent = t; } });
+      const rules = { ...parsed };
       for (const k of Object.keys(j)) if (j[k] !== "" && j[k] != null) parsed[k] = j[k];
-      if (parsed.color && !COLORS[parsed.color]) parsed.color = heuristicParseLabel(res.text).color;
+      // Ce que les dictionnaires ont reconnu avec certitude prime sur le LLM (qui peut inventer).
+      for (const k of ["vintage", "appellation", "color"]) if (rules[k]) parsed[k] = rules[k];
+      if (parsed.color && !COLORS[parsed.color]) parsed.color = rules.color || "";
     } catch (e) { status.textContent = "LLM indisponible, analyse par règles. (" + e.message + ")"; }
   }
   bar.style.width = "100%";
-  status.textContent = `Lu avec une confiance de ${Math.round(res.confidence)} %. Vérifiez les champs.`;
+  const got = [parsed.vintage && "millésime", parsed.appellation && "appellation", parsed.color && "couleur", parsed.grapes && "cépage", parsed.domaine && "producteur"].filter(Boolean);
+  status.textContent = got.length ? `Reconnu : ${got.join(", ")}. Vérifiez les champs avant d'enregistrer.` : "Étiquette difficile à lire : rapprochez-vous, évitez les reflets et remplissez le cadre avec l'étiquette, ou complétez la fiche à la main.";
   const matches = findMatches(parsed, res.text);
   showScanResult(parsed, matches, res.thumb);
 }
@@ -549,7 +582,8 @@ function findMatches(parsed, raw) {
 
 function showScanResult(parsed, matches, thumb) {
   const out = $("#scanResult");
-  const summary = `<p><b>${esc(parsed.domaine || parsed.name || "Vin non identifié")}</b> ${esc(parsed.appellation || "")} ${esc(parsed.vintage || "")} <span class="muted">(${COLORS[parsed.color]?.label || "?"})</span></p>`;
+  const fieldRow = (l, v) => `<div><span class="muted">${l}</span><b>${v ? esc(v) : `<span class="muted">inconnu</span>`}</b></div>`;
+  const summary = `<div class="fields scan-fields">${fieldRow("Producteur", parsed.domaine)}${fieldRow("Appellation", parsed.appellation)}${fieldRow("Millésime", parsed.vintage)}${fieldRow("Couleur", COLORS[parsed.color]?.label)}${fieldRow("Cépage", parsed.grapes)}${fieldRow("Alcool", parsed.alcohol ? parsed.alcohol + " %" : "")}</div>`;
   const matchHtml = matches.map((m) => `<div class="match" data-id="${m.w.id}">
       <div><b>${esc(wineTitle(m.w))}</b> ${m.w.vintage || ""}<div class="muted small">${esc(m.w.appellation || "")} · ${m.w.quantity} en cave · correspondance ${Math.min(99, Math.round(m.score * 70))} %</div></div>
       <button class="btn ${scanMode === "out" ? "primary" : ""}" data-m="${scanMode === "out" ? "out" : "in"}">${scanMode === "out" ? "−1 sortir" : "+1 sur ce vin"}</button>
