@@ -281,3 +281,103 @@ h3 { font-family: var(--serif); font-size: 1.05rem; margin: 1rem 0 .4rem; }
 .grid2 + .card, .kpis + .card { margin-top: 1rem; }
 .modal > .row-between, .modal form > .row-between { flex-wrap: nowrap; align-items: flex-start; }
 @media (max-width: 640px) { .kpis { grid-template-columns: 1fr 1fr; } .kpi .v { font-size: 1.25rem; } }
+
+/* Onglets : icône + libellé ; bouton « Plus » réservé au téléphone */
+.tabs .ti { margin-right: .35rem; }
+.tabs .tab-more { display: none; }
+
+/* ------------------------------------------------------------------ téléphone */
+@media (max-width: 640px) {
+  :root { --tabbar: 58px; --radius: 12px; }
+  body { font-size: 15px; -webkit-text-size-adjust: 100%; }
+  h2 { font-size: 1.08rem; }
+
+  /* En-tête compact, sous la barre d'état de l'iPhone (encoche / Dynamic Island) */
+  .topbar {
+    flex-wrap: nowrap; gap: .5rem;
+    padding: calc(env(safe-area-inset-top) + .45rem) calc(env(safe-area-inset-right) + .75rem) .5rem calc(env(safe-area-inset-left) + .75rem);
+  }
+  .brand { gap: .5rem; min-width: 0; flex: 1; }
+  .brand > div { min-width: 0; }
+  .logo { width: 30px; height: 30px; flex: none; }
+  .brand h1 { font-size: 1.12rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { font-size: .74rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top-actions { flex-wrap: nowrap; gap: .35rem; flex: none; }
+  .top-actions .btn { width: 40px; height: 40px; padding: 0; justify-content: center; font-size: 1.1rem; border-radius: 12px; }
+  .top-actions .lbl { display: none; }
+  .save-state { font-size: .6rem; }
+
+  /* Barre d'onglets en bas de l'écran */
+  .tabs {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; overflow: visible;
+    padding: .25rem calc(env(safe-area-inset-right) + .25rem) calc(env(safe-area-inset-bottom) + .25rem) calc(env(safe-area-inset-left) + .25rem);
+    border-bottom: 0; border-top: 1px solid var(--line);
+    background: color-mix(in srgb, var(--bg2) 92%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  }
+  .tabs button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: .35rem .1rem; border-radius: 12px; font-size: .68rem; min-width: 0; }
+  .tabs .ti { margin: 0; font-size: 1.25rem; line-height: 1.2; }
+  .tabs .tl { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .tabs button.active { background: none; color: var(--accent); font-weight: 600; }
+  .tabs button.active .ti { transform: scale(1.08); }
+  .tabs .tab-more { display: flex; }
+  .tabs .tab-more.sel { color: var(--accent); font-weight: 600; }
+  .tabs button.secondary { display: none; order: -1; }
+  .tabs.open { box-shadow: 0 -10px 30px rgba(0,0,0,.35); border-radius: 18px 18px 0 0; }
+  .tabs.open button.secondary { display: flex; }
+  .tabs.open .tab-more { color: var(--accent); }
+
+  main { padding: .7rem calc(env(safe-area-inset-right) + .7rem) calc(var(--tabbar) + env(safe-area-inset-bottom) + 1rem) calc(env(safe-area-inset-left) + .7rem); }
+  .alert-bar { padding: .5rem .9rem; font-size: .84rem; }
+  .toast { bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + .8rem); width: max-content; max-width: calc(100vw - 1.5rem); }
+
+  /* Cartes et formulaires plus compacts ; champs en 16px pour éviter le zoom de Safari */
+  .card { padding: .85rem .9rem; margin-bottom: .75rem; }
+  .grid2 { grid-template-columns: 1fr; gap: .75rem; }
+  input, select, textarea { font-size: 16px; padding: .5rem .6rem; }
+  input[type="color"] { height: 2.4rem; }
+  label { margin-bottom: .5rem; }
+  .btn { padding: .5rem .8rem; }
+
+  /* Liste de la cave */
+  .toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; margin-bottom: .7rem; }
+  .toolbar input[type="search"] { grid-column: 1 / -1; }
+  .toolbar select { width: 100%; min-width: 0; }
+  .toolbar label.chk, .toolbar .btn { justify-self: start; }
+  .more-filters label.inline { grid-column: 1 / -1; }
+  .more-filters input[type="number"] { flex: 1; width: auto; }
+  .list-head { margin: 0 0 .5rem; }
+  .wine-list { grid-template-columns: 1fr; gap: .6rem; }
+  .wine { padding: .75rem .8rem; }
+  .wine .thumb { width: 46px; height: 62px; }
+  .wine .qty .btn.sm { width: 36px; height: 36px; justify-content: center; padding: 0; font-size: 1rem; }
+  .wine .actions .icon-btn { width: 36px; height: 36px; }
+  .wine-list.compact .wine .body { flex-wrap: wrap; gap: .4rem; }
+
+  /* Fenêtres : plein écran façon feuille, sous l'encoche */
+  .modal { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; border: 0;
+    padding: calc(env(safe-area-inset-top) + .8rem) calc(env(safe-area-inset-right) + .9rem) calc(env(safe-area-inset-bottom) + 1rem) calc(env(safe-area-inset-left) + .9rem); }
+  .modal .icon-btn[data-close] { font-size: 1.4rem; width: 40px; height: 40px; }
+  .modal .btn-row.end { position: sticky; bottom: calc(-1 * (env(safe-area-inset-bottom) + 1rem)); background: var(--card); padding: .6rem 0 calc(env(safe-area-inset-bottom) + .2rem); margin-bottom: 0; }
+  .fields { grid-template-columns: 1fr 1fr; }
+  .scan-area { aspect-ratio: 3/4; max-height: 55dvh; }
+
+  /* Divers */
+  .pair-form { flex-wrap: wrap; }
+  .pair-form input { flex: 1 1 100%; }
+  .pair-form .btn { flex: 1; justify-content: center; }
+  .bars .bar { grid-template-columns: 90px 1fr auto; font-size: .8rem; }
+  .h-item { flex-wrap: wrap; gap: .2rem .6rem; font-size: .85rem; }
+  .h-item .d { width: auto; }
+  .racks { grid-template-columns: 1fr; }
+  .row-between .btn-row { margin: .3rem 0; }
+  #listTabs { width: 100%; }
+  .seg button { padding: .4rem .7rem; }
+  table { font-size: .8rem; }
+  th, td { padding: .4rem .35rem; }
+}
+[hidden] { display: none !important; }
+@media (max-width: 640px) {
+  .tabs .tl-x { display: none; }
+  .modal .btn-row.end .btn { flex: 1 1 auto; justify-content: center; }
+}

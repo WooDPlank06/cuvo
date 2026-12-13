@@ -193,7 +193,7 @@ function render() {
   if (v === "reglages") renderCellarSettings();
   if ($("#detailDialog").open && detailId) renderDetail();
 }
-function currentView() { return $(".tabs button.active").dataset.view; }
+function currentView() { return $(".tabs button[data-view].active").dataset.view; }
 
 function renderAlert() {
   const soon = state.wines.filter((w) => w.quantity > 0 && ["soon", "past"].includes(statusOf(w)));
@@ -361,11 +361,21 @@ function dishesFor(w) {
 
 // ------------------------------------------------------------------ navigation
 function showView(v) {
-  $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+  $$(".tabs button[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+  $("#tabMore").classList.toggle("sel", !!$(`.tabs button.secondary[data-view="${v}"]`));
   $$(".view").forEach((s) => s.classList.toggle("active", s.id === "view-" + v));
   render();
 }
-$("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showView(b.dataset.view); });
+// Téléphone : barre d'onglets en bas ; « Plus » déplie les onglets secondaires au-dessus.
+const setTabsOpen = (open) => { $("#tabs").classList.toggle("open", open); $("#tabMore").setAttribute("aria-expanded", String(open)); };
+$("#tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "tabMore") return setTabsOpen(!$("#tabs").classList.contains("open"));
+  setTabsOpen(false);
+  showView(b.dataset.view);
+  if (matchMedia("(max-width: 640px)").matches) window.scrollTo({ top: 0 });
+});
+document.addEventListener("click", (e) => { if (!e.target.closest("#tabs")) setTabsOpen(false); });
 
 // ------------------------------------------------------------------ fiche vin
 const wineDialog = $("#wineDialog");

@@ -25,22 +25,23 @@
     <div class="top-actions">
       <span id="saveState" class="save-state" title="État de l'enregistrement">●</span>
       <button id="syncState" class="sync-state" type="button" title="Synchronisation entre appareils" hidden>☁</button>
-      <button class="btn ghost" id="btnScanOut" title="Sortir une bouteille en scannant l'étiquette">⤴ Sortir</button>
-      <button class="btn" id="btnScanIn" title="Ajouter une bouteille en scannant l'étiquette">📷 Scanner</button>
-      <button class="btn primary" id="btnAdd">＋ Ajouter</button>
+      <button class="btn ghost" id="btnScanOut" title="Sortir une bouteille en scannant l'étiquette" aria-label="Sortir une bouteille">⤴<span class="lbl"> Sortir</span></button>
+      <button class="btn" id="btnScanIn" title="Ajouter une bouteille en scannant l'étiquette" aria-label="Scanner une étiquette">📷<span class="lbl"> Scanner</span></button>
+      <button class="btn primary" id="btnAdd" aria-label="Ajouter un vin">＋<span class="lbl"> Ajouter</span></button>
     </div>
   </header>
 
   <nav class="tabs" id="tabs">
-    <button data-view="cave" class="active">🍷 Cave</button>
-    <button data-view="plan">🗄 Plan</button>
-    <button data-view="garde">⏳ Garde</button>
-    <button data-view="accords">🍽 Accords</button>
-    <button data-view="valeur">📊 Stats &amp; valeur</button>
-    <button data-view="achats">🛒 Achats &amp; listes</button>
-    <button data-view="historique">📜 Historique</button>
-    <button data-view="guide">📚 Guide</button>
-    <button data-view="reglages">⚙ Réglages</button>
+    <button data-view="cave" class="active"><span class="ti" aria-hidden="true">🍷</span><span class="tl">Cave</span></button>
+    <button data-view="plan"><span class="ti" aria-hidden="true">🗄</span><span class="tl">Plan</span></button>
+    <button data-view="garde"><span class="ti" aria-hidden="true">⏳</span><span class="tl">Garde</span></button>
+    <button data-view="accords"><span class="ti" aria-hidden="true">🍽</span><span class="tl">Accords</span></button>
+    <button data-view="valeur" class="secondary"><span class="ti" aria-hidden="true">📊</span><span class="tl">Stats<span class="tl-x"> &amp; valeur</span></span></button>
+    <button data-view="achats" class="secondary"><span class="ti" aria-hidden="true">🛒</span><span class="tl">Achats<span class="tl-x"> &amp; listes</span></span></button>
+    <button data-view="historique" class="secondary"><span class="ti" aria-hidden="true">📜</span><span class="tl">Historique</span></button>
+    <button data-view="guide" class="secondary"><span class="ti" aria-hidden="true">📚</span><span class="tl">Guide</span></button>
+    <button data-view="reglages" class="secondary"><span class="ti" aria-hidden="true">⚙</span><span class="tl">Réglages</span></button>
+    <button class="tab-more" id="tabMore" type="button" aria-haspopup="true" aria-expanded="false"><span class="ti" aria-hidden="true">☰</span><span class="tl">Plus</span></button>
   </nav>
 
   <div id="alertBar" class="alert-bar" hidden></div>
