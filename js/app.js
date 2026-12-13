@@ -1,7 +1,6 @@
 import { COLORS, STATUS, gardeWindow, gardeStatus, defaultGarde, rulePairing, heuristicParseLabel, regionFor, KNOWN_APPELLATIONS } from "./data.js";
 import { WEBLLM_MODELS, llmLabel, loadWebLLM, webllmReady, webgpuAvailable, llmParseLabel, llmPairing, llmAsk } from "./llm.js";
 import { ocr, fileToImage, startCamera, stopCamera } from "./scan.js";
-import { DEMO_WINES } from "./demo.js";
 import { SYNCED_SETTINGS, loadSyncCfg, saveSyncCfg, clearSyncCfg, encodeLinkCode, decodeLinkCode, mergeData, sameData, pullGist, pushGist, findGist, createGist } from "./sync.js";
 
 // ------------------------------------------------------------------ état
@@ -210,7 +209,7 @@ function renderList() {
   const el = $("#wineList");
   el.className = "wine-list " + (state.settings.density === "compact" ? "compact" : "");
   if (!state.wines.length) {
-    el.innerHTML = `<div class="empty-state card"><h2>Votre cave est vide</h2><p>Scannez une étiquette, ajoutez un vin à la main, ou chargez des données d'exemple pour essayer.</p><div class="btn-row" style="justify-content:center"><button class="btn primary" data-act="scan">📷 Scanner</button><button class="btn" data-act="demo">Données d'exemple</button></div></div>`;
+    el.innerHTML = `<div class="empty-state card"><h2>Votre cave est vide</h2><p>Scannez une étiquette ou ajoutez un vin à la main.</p><div class="btn-row" style="justify-content:center"><button class="btn primary" data-act="scan">📷 Scanner</button></div></div>`;
     return;
   }
   if (!list.length) { el.innerHTML = `<div class="empty-state">Aucun vin ne correspond aux filtres.</div>`; return; }
@@ -262,7 +261,6 @@ $("#wineList").addEventListener("click", (e) => {
   if (act === "edit") openWineForm(state.wines.find((w) => w.id === id));
   if (act === "del") deleteWine(id);
   if (act === "scan") openScan("in");
-  if (act === "demo") loadDemo();
   if (act === "pair") {
     const w = state.wines.find((x) => x.id === id);
     showView("accords");
@@ -663,13 +661,6 @@ $("#btnReset").onclick = () => {
   state.wines = []; state.history = []; commit();
   toast("Cave effacée", { label: "Annuler", fn: () => { const d = state.deleted; state = JSON.parse(backup); state.deleted = d; commit(); } });
 };
-$("#btnDemo").onclick = () => loadDemo();
-function loadDemo() {
-  const now = new Date().toISOString();
-  state.wines = DEMO_WINES.map((w) => ({ ...w, id: uid(), addedAt: now }));
-  state.history = state.wines.map((w) => ({ id: uid(), at: now, wineId: w.id, label: `${wineTitle(w)} ${w.vintage || ""}`, delta: w.quantity, reason: "Données d'exemple" }));
-  commit(); toast("Données d'exemple chargées");
-}
 
 // ------------------------------------------------------------------ synchronisation entre appareils (Gist GitHub)
 let sync = loadSyncCfg();

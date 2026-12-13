@@ -69,7 +69,6 @@ L'app s'appelait « Cave Mouille ». Rien à faire : au premier lancement, les d
 - `js/data.js` : règles de garde, accords, analyse d'étiquette
 - `js/llm.js` : fournisseurs LLM
 - `js/scan.js` : caméra + OCR
-- `js/demo.js` : données d'exemple
 - `js/sync.js` : synchronisation entre appareils (Gist GitHub, fusion)
 
 ## Ollama (option)
