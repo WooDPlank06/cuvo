@@ -1,5 +1,5 @@
 // Cache hors ligne de l'application (les modèles OCR/LLM sont mis en cache par leurs bibliothèques).
-const CACHE = "cuvo-v7";
+const CACHE = "cuvo-v8";
 const ASSETS = ["./", "index.html", "styles.css", "icon.svg", "manifest.webmanifest", "apple-touch-icon.png",
   "js/app.js", "js/data.js", "js/llm.js", "js/scan.js", "js/sync.js", "js/insights.js", "js/guide.js", "js/importer.js", "js/qr.js",
   "js/vendor/qrcode.mjs", "js/vendor/jsqr.min.js", "js/vendor/xlsx.core.min.js"];

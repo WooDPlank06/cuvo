@@ -1,10 +1,16 @@
 // Couche LLM interchangeable : aucun (règles), WebLLM (dans le navigateur), Ollama (local), API compatible OpenAI.
 // L'application marche sans LLM : le moteur à règles de data.js prend le relais.
 
+// Modèles Qwen exécutés dans le navigateur par WebLLM (WebGPU). Téléchargés une seule fois depuis
+// Hugging Face au premier usage, puis gardés dans le cache du navigateur (marche ensuite hors ligne).
 export const WEBLLM_MODELS = [
-  { id: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5 0.5B (≈ 400 Mo, rapide)" },
-  { id: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5 1.5B (≈ 1 Go, recommandé)" },
-  { id: "Llama-3.2-1B-Instruct-q4f16_1-MLC", label: "Llama 3.2 1B (≈ 900 Mo)" },
+  { id: "auto", label: "Automatique : Qwen3 1.7B sur ordinateur, Qwen3 0.6B sur téléphone" },
+  { id: "Qwen3-0.6B-q4f16_1-MLC", label: "Qwen3 0.6B (≈ 0,4 Go, léger, conseillé sur iPhone)" },
+  { id: "Qwen3-1.7B-q4f16_1-MLC", label: "Qwen3 1.7B (≈ 1 Go, recommandé)" },
+  { id: "Qwen3-4B-q4f16_1-MLC", label: "Qwen3 4B (≈ 2,3 Go, le plus précis, ordinateur)" },
+  { id: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5 1.5B (≈ 0,9 Go)" },
+  { id: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5 0.5B (≈ 0,3 Go, très rapide)" },
+  { id: "Llama-3.2-1B-Instruct-q4f16_1-MLC", label: "Llama 3.2 1B (≈ 0,9 Go)" },
 ];
 
 const WEBLLM_URL = "https://esm.run/@mlc-ai/web-llm@0.2.89";
@@ -13,9 +19,26 @@ let engine = null;
 let engineModel = null;
 let loading = null;
 
+export const isPhone = () => typeof navigator !== "undefined" && (/iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent) || (navigator.deviceMemory && navigator.deviceMemory <= 4));
+
+// Choix effectif : « auto » selon l'appareil ; variante f32 si le GPU ne gère pas les demi-flottants.
+let f16 = null;
+async function hasF16() {
+  if (f16 !== null) return f16;
+  try { const a = await navigator.gpu.requestAdapter(); f16 = !!a?.features?.has("shader-f16"); } catch { f16 = false; }
+  return f16;
+}
+export function autoModel() { return isPhone() ? "Qwen3-0.6B-q4f16_1-MLC" : "Qwen3-1.7B-q4f16_1-MLC"; }
+export async function resolveModel(id) {
+  let m = !id || id === "auto" ? autoModel() : id;
+  if (m.includes("q4f16_1") && !(await hasF16())) m = m.replace("q4f16_1", "q4f32_1");
+  return m;
+}
+export const modelName = (id) => (id === "auto" ? autoModel() : id).split("-q")[0].replace(/-Instruct$/, "");
+
 export function llmLabel(s) {
   switch (s.llmProvider) {
-    case "webllm": return `WebLLM · ${s.webllmModel.split("-q")[0]}`;
+    case "webllm": return `${modelName(s.webllmModel)} (WebLLM)`;
     case "ollama": return `Ollama · ${s.ollamaModel}`;
     case "openai": return `API · ${s.openaiModel}`;
     default: return "Règles (sans LLM)";
@@ -25,33 +48,56 @@ export function llmLabel(s) {
 export function webgpuAvailable() {
   return typeof navigator !== "undefined" && "gpu" in navigator;
 }
+// WebGPU présent ET un adaptateur réellement utilisable (certains navigateurs exposent l'API sans GPU).
+let gpuOk = null;
+export async function webgpuUsable() {
+  if (gpuOk !== null) return gpuOk;
+  if (!webgpuAvailable()) return (gpuOk = false);
+  try { gpuOk = !!(await navigator.gpu.requestAdapter()); } catch { gpuOk = false; }
+  return gpuOk;
+}
 
-export async function loadWebLLM(model, onProgress) {
+export async function webllmCached(id) {
+  try { const webllm = await import(/* @vite-ignore */ WEBLLM_URL); return await webllm.hasModelInCache(await resolveModel(id)); } catch { return false; }
+}
+
+export async function loadWebLLM(id, onProgress) {
+  const model = await resolveModel(id);
   if (engine && engineModel === model) return engine;
   if (loading) return loading;
-  if (!webgpuAvailable()) throw new Error("WebGPU indisponible dans ce navigateur (essayez Chrome ou Edge récent).");
+  if (!(await webgpuUsable())) throw new Error("WebGPU indisponible sur cet appareil (iPhone : iOS 26 ou plus récent ; ordinateur : Chrome, Edge ou Safari récents).");
   loading = (async () => {
     const webllm = await import(/* @vite-ignore */ WEBLLM_URL);
     if (engine) { try { await engine.unload(); } catch {} }
     engine = await webllm.CreateMLCEngine(model, {
-      initProgressCallback: (p) => onProgress && onProgress(p.progress ?? 0, p.text),
+      initProgressCallback: (p) => onProgress && onProgress(p.progress ?? 0, frProgress(p.text, model)),
     });
     engineModel = model;
     return engine;
   })();
   try { return await loading; } finally { loading = null; }
 }
+function frProgress(t, model) {
+  const m = String(t || "").match(/(\d+)MB fetched.*?(\d+)% completed/i) || String(t || "").match(/\[(\d+)\/(\d+)\]/);
+  if (/fetch/i.test(t || "")) return `Téléchargement de ${modelName(model)} (une seule fois)… ${m ? m[1] + " Mo" : ""}`.trim();
+  if (/loading|cache/i.test(t || "")) return `Chargement de ${modelName(model)} en mémoire…`;
+  return t || "";
+}
 
-export function webllmReady(model) { return !!engine && engineModel === model; }
+export function webllmReady(id) { return !!engine && (engineModel === id || (id === "auto" && engineModel?.startsWith(modelName("auto")))); }
+
+const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
 
 async function chat(settings, messages, { json = false, onProgress } = {}) {
   const p = settings.llmProvider;
   if (p === "webllm") {
     const e = await loadWebLLM(settings.webllmModel, onProgress);
-    const r = await e.chat.completions.create({
-      messages, temperature: 0.3, max_tokens: 600,
+    onProgress && onProgress(1, `${modelName(engineModel)} réfléchit…`);
+    const r = await withTimeout(e.chat.completions.create({
+      messages, temperature: json ? 0 : 0.3, max_tokens: 600,
       ...(json ? { response_format: { type: "json_object" } } : {}),
-    });
+      ...(/^Qwen3/.test(engineModel) ? { extra_body: { enable_thinking: false } } : {}), // réponse directe, sans « réflexion »
+    }), 90000, "le modèle met trop de temps à répondre");
     return r.choices[0].message.content;
   }
   if (p === "ollama") {
@@ -82,8 +128,12 @@ function extractJson(txt) {
 }
 
 export async function llmParseLabel(settings, ocrText, hint, opts) {
-  const sys = "Tu es un sommelier. On te donne le texte OCR (bruité) d'une étiquette de vin. Réponds UNIQUEMENT en JSON avec les clés : name (cuvée ou nom du vin), domaine, appellation, region, color (une de: rouge, blanc, rose, effervescent, liquoreux), vintage (nombre ou null), grapes (cépages probables), drinkFrom (année), drinkTo (année). Si tu ne sais pas, mets une chaîne vide.";
-  const user = `Texte OCR :\n"""${ocrText.slice(0, 1500)}"""\nPremière analyse heuristique : ${JSON.stringify(hint)}`;
+  const sys = `Tu lis des étiquettes de vin françaises à partir d'un texte OCR très bruité (lettres manquantes, mots coupés, symboles parasites).
+Corrige les erreurs de lecture évidentes (ex. « C0TES DU JUBA » = « Côtes du Jura », « CHARDONNAV » = « Chardonnay ») mais n'invente rien qui ne soit pas suggéré par le texte.
+Réponds UNIQUEMENT par un objet JSON avec ces clés :
+domaine (producteur : château, domaine, caveau…), name (nom de la cuvée, sinon le cépage), appellation (appellation officielle, orthographe correcte), region, color (exactement une valeur parmi : rouge, blanc, rose, effervescent, liquoreux, ou "" si l'étiquette ne permet pas de le savoir), vintage (année à 4 chiffres ou null), grapes (cépages écrits ou évidents), alcohol (degré, nombre), drinkFrom (année), drinkTo (année).
+Mets "" ou null quand tu ne sais pas. Ne choisis jamais « rouge » par défaut.`;
+  const user = `Texte OCR :\n"""${ocrText.slice(0, 1500)}"""\nIndices déjà trouvés par l'analyse automatique (fiables quand ils sont remplis) : ${JSON.stringify(hint)}`;
   const out = await chat(settings, [{ role: "system", content: sys }, { role: "user", content: user }], { json: true, ...opts });
   return extractJson(out);
 }
@@ -104,7 +154,7 @@ export async function llmPairing(settings, dish, candidates, opts) {
 
 export async function llmAsk(settings, question, cellarSummary, opts) {
   const sys = "Tu es le sommelier de la cave de l'utilisateur. Réponds en français, en 5 phrases maximum, en t'appuyant sur la cave fournie quand c'est pertinent.";
-  return chat(settings, [{ role: "system", content: sys }, { role: "user", content: `Cave : ${cellarSummary}\n\nQuestion : ${question}` }], opts);
+  return (await chat(settings, [{ role: "system", content: sys }, { role: "user", content: `Cave : ${cellarSummary}\n\nQuestion : ${question}` }], opts)).replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 }
 
 export async function llmParseInvoice(settings, ocrText, opts) {

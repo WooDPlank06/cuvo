@@ -258,11 +258,12 @@
           <label>Marge d'assurance (%) <input type="number" id="setMargin" min="0" max="100" step="5" /></label>
         </div>
         <div class="card">
-          <h2>Petit LLM (sommelier)</h2>
+          <h2>Petit LLM (scan et sommelier)</h2>
+          <p class="muted small">Le modèle corrige la lecture des étiquettes (producteur, appellation, millésime, couleur) et répond aux questions. Il tourne sur l'appareil grâce à WebGPU : rien n'est envoyé en ligne.</p>
           <label>Moteur
             <select id="setLlm">
-              <option value="rules">Aucun : règles intégrées (hors ligne, instantané)</option>
-              <option value="webllm">WebLLM : modèle dans le navigateur (WebGPU, privé)</option>
+              <option value="webllm">Qwen dans le navigateur (WebLLM, privé, par défaut)</option>
+              <option value="rules">Aucun : dictionnaires et règles seuls (instantané)</option>
               <option value="ollama">Ollama : modèle local sur cet ordinateur</option>
               <option value="openai">API compatible OpenAI (LM Studio, llama.cpp…)</option>
             </select>
@@ -411,6 +412,8 @@
     </div>
     <div class="progress"><div id="scanProgress"></div></div>
     <div id="scanStatus" class="muted small"></div>
+    <div class="progress" hidden><div id="scanLlmBar"></div></div>
+    <div id="scanLlm" class="muted small"></div>
     <p class="muted small">Astuce : une bouteille avec une étiquette QR Cuvo est reconnue tout de suite, caméra ou photo.</p>
     <details id="ocrDetails" hidden><summary>Texte lu</summary><pre id="ocrText"></pre></details>
     <div id="scanResult"></div>

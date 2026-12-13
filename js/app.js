@@ -1,5 +1,5 @@
 import { COLORS, STATUS, gardeWindow, gardeStatus, defaultGarde, rulePairing, heuristicParseLabel, labelScore, regionFor, KNOWN_APPELLATIONS } from "./data.js";
-import { WEBLLM_MODELS, llmLabel, loadWebLLM, webllmReady, webgpuAvailable, llmParseLabel, llmPairing, llmAsk, llmParseInvoice } from "./llm.js";
+import { WEBLLM_MODELS, llmLabel, loadWebLLM, webllmReady, webgpuAvailable, webgpuUsable, webllmCached, resolveModel, modelName, llmParseLabel, llmPairing, llmAsk, llmParseInvoice } from "./llm.js";
 import { ocr, readLabel, fileToImage, startCamera, stopCamera, thumbnail } from "./scan.js";
 import { consumption, purchaseAdvice, timeline, monthlyDrinks, MOODS, moodPicks } from "./insights.js";
 import { REGIONS, GRAPES, mapSvg } from "./guide.js";
@@ -13,7 +13,7 @@ const OLD_LS_KEY = "caveMouille.v1"; // ancien nom de l'app : données reprises 
 const DEFAULT_SETTINGS = {
   cellarName: "Ma cave", theme: "bordeaux", accent: "#b23a48", density: "cards", thumbs: true,
   currency: "EUR", tempUnit: "C", volume: "bottles", soonYears: 1, insuranceMargin: 20,
-  llmProvider: "rules", webllmModel: WEBLLM_MODELS[1].id,
+  llmProvider: "webllm", webllmModel: "auto", llmDefaults: 2, // Qwen via WebLLM par défaut (règles si WebGPU absent)
   ollamaUrl: "http://localhost:11434", ollamaModel: "qwen2.5:1.5b",
   openaiUrl: "http://localhost:1234/v1", openaiModel: "", openaiKey: "",
   cellars: [], racks: [], // caves (noms) et casiers du plan : { id, name, cellar, rows, cols }
@@ -36,6 +36,11 @@ function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(LS_KEY));
     if (raw?.settings?.cellarName === "Cave Mouille") { raw.settings.cellarName = "Ma cave"; raw.settingsUpdatedAt = new Date().toISOString(); localStorage.setItem(LS_KEY, JSON.stringify(raw)); } // ancien nom par défaut
+    // Passage à Qwen (WebLLM) par défaut pour les caves créées avant : seulement si rien n'avait été choisi.
+    if (raw?.settings && (raw.settings.llmDefaults || 1) < 2) {
+      if (raw.settings.llmProvider === "rules" || !raw.settings.llmProvider) { raw.settings.llmProvider = "webllm"; raw.settings.webllmModel = "auto"; }
+      raw.settings.llmDefaults = 2;
+    }
     if (raw && Array.isArray(raw.wines)) return { wines: raw.wines, lists: raw.lists || [], history: raw.history || [], deleted: raw.deleted || {}, settings: { ...DEFAULT_SETTINGS, ...raw.settings }, settingsUpdatedAt: raw.settingsUpdatedAt || "", updatedAt: raw.updatedAt };
   } catch {}
   return { wines: [], lists: [], history: [], deleted: {}, settings: { ...DEFAULT_SETTINGS }, settingsUpdatedAt: "", updatedAt: null };
@@ -190,7 +195,7 @@ function render() {
   if (v === "plan") renderPlan();
   if (v === "achats") renderAchats();
   if (v === "guide") renderGuide();
-  if (v === "reglages") renderCellarSettings();
+  if (v === "reglages") { renderCellarSettings(); if (state.settings.llmProvider === "webllm") llmStatusText(); }
   if ($("#detailDialog").open && detailId) renderDetail();
 }
 function currentView() { return $(".tabs button[data-view].active").dataset.view; }
@@ -459,6 +464,7 @@ function openScan(mode) {
   $$("#scanMode button").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
   $("#scanTitle").textContent = mode === "in" ? "Scanner pour ajouter" : "Scanner pour sortir une bouteille";
   $("#scanResult").innerHTML = ""; $("#scanStatus").textContent = "Cadrez l'étiquette, bien éclairée et à plat.";
+  runScan.token = (runScan.token || 0) + 1; $("#scanLlm").textContent = ""; $("#scanLlmBar").parentElement.hidden = true;
   $("#ocrDetails").hidden = true; $("#scanPreview").hidden = true; $("#scanVideo").hidden = false;
   $("#scanProgress").style.width = "0";
   scanDialog.showModal();
@@ -548,23 +554,47 @@ async function runScan(source, rect = null) {
     res = await readLabel(source, (p, s) => { bar.style.width = Math.round(p * 100) + "%"; status.textContent = `OCR : ${s}…`; }, { rect, scoreFn: labelScore });
   } catch (e) { status.textContent = "Échec de l'OCR : " + e.message; return; }
   $("#ocrText").textContent = res.text || "(rien lu)"; $("#ocrDetails").hidden = false;
-  let parsed = parseReadings(res);
-  if (state.settings.llmProvider !== "rules" && res.text.trim()) {
-    status.textContent = `Analyse par ${llmLabel(state.settings)}…`;
-    try {
-      const j = await llmParseLabel(state.settings, res.text, parsed, { onProgress: (p, t) => { bar.style.width = Math.round(p * 100) + "%"; status.textContent = t; } });
-      const rules = { ...parsed };
-      for (const k of Object.keys(j)) if (j[k] !== "" && j[k] != null) parsed[k] = j[k];
-      // Ce que les dictionnaires ont reconnu avec certitude prime sur le LLM (qui peut inventer).
-      for (const k of ["vintage", "appellation", "color"]) if (rules[k]) parsed[k] = rules[k];
-      if (parsed.color && !COLORS[parsed.color]) parsed.color = rules.color || "";
-    } catch (e) { status.textContent = "LLM indisponible, analyse par règles. (" + e.message + ")"; }
-  }
+  const parsed = parseReadings(res);
   bar.style.width = "100%";
-  const got = [parsed.vintage && "millésime", parsed.appellation && "appellation", parsed.color && "couleur", parsed.grapes && "cépage", parsed.domaine && "producteur"].filter(Boolean);
-  status.textContent = got.length ? `Reconnu : ${got.join(", ")}. Vérifiez les champs avant d'enregistrer.` : "Étiquette difficile à lire : rapprochez-vous, évitez les reflets et remplissez le cadre avec l'étiquette, ou complétez la fiche à la main.";
-  const matches = findMatches(parsed, res.text);
-  showScanResult(parsed, matches, res.thumb);
+  // 1) Résultat immédiat des dictionnaires…
+  const token = (runScan.token = (runScan.token || 0) + 1);
+  const show = (p, note) => {
+    const got = [p.vintage && "millésime", p.appellation && "appellation", p.color && "couleur", p.grapes && "cépage", p.domaine && "producteur"].filter(Boolean);
+    status.textContent = (got.length ? `Reconnu : ${got.join(", ")}. Vérifiez les champs avant d'enregistrer.` : "Étiquette difficile à lire : rapprochez-vous, évitez les reflets et remplissez le cadre avec l'étiquette, ou complétez la fiche à la main.") + (note ? " " + note : "");
+    showScanResult(p, findMatches(p, res.text), res.thumb);
+  };
+  show(parsed);
+  // 2) … puis affinage par le LLM (Qwen dans le navigateur par défaut), sans bloquer : on peut créer la fiche tout de suite.
+  if (state.settings.llmProvider === "rules" || !(res.text.trim() || res.raw?.trim())) return;
+  if (state.settings.llmProvider === "webllm" && !(await webgpuUsable())) { $("#scanLlm").textContent = "Qwen indisponible sur cet appareil (WebGPU absent) : lecture par dictionnaires uniquement."; return; }
+  const llmBar = $("#scanLlmBar"), llmTxt = $("#scanLlm");
+  llmBar.parentElement.hidden = false; llmBar.style.width = "0";
+  llmTxt.textContent = `Affinage par ${llmLabel(state.settings)}…`;
+  try {
+    const text = [res.text, ...(res.others || []).slice(0, 1).map((o) => o.text)].join("\n---\n");
+    const j = await llmParseLabel(state.settings, text, parsed, { onProgress: (p, t) => { if (token !== runScan.token) return; llmBar.style.width = Math.round(p * 100) + "%"; llmTxt.textContent = t; } });
+    if (token !== runScan.token || !scanDialog.open) return;
+    show(mergeLlm(parsed, j), `(affiné par ${modelName(state.settings.webllmModel)})`);
+    llmTxt.textContent = `✓ Affiné par ${llmLabel(state.settings)}.`;
+  } catch (e) {
+    if (token === runScan.token) llmTxt.textContent = `LLM indisponible, lecture par dictionnaires. (${e.message})`;
+  }
+  llmBar.parentElement.hidden = true;
+}
+
+// Fusion prudente : les champs sûrs des dictionnaires priment ; les propositions du LLM sont vérifiées.
+function mergeLlm(rules, j) {
+  const out = { ...rules };
+  const str = (v) => (typeof v === "string" ? v.trim() : Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v)).slice(0, 80);
+  for (const k of ["domaine", "name", "grapes", "region"]) if (!out[k] && str(j[k])) out[k] = str(j[k]);
+  if (!out.appellation && str(j.appellation)) { const a = heuristicParseLabel(str(j.appellation)).appellation; out.appellation = a || str(j.appellation); }
+  const v = Number(j.vintage); if (!out.vintage && v >= 1900 && v <= year()) out.vintage = v;
+  const c = str(j.color).toLowerCase().replace("rosé", "rose"); if (!out.color && COLORS[c]) out.color = c;
+  const al = Number(String(j.alcohol ?? "").replace(",", ".")); if (!out.alcohol && al >= 5 && al <= 23) out.alcohol = String(al);
+  for (const k of ["drinkFrom", "drinkTo"]) { const y = Number(j[k]); if (y >= 1900 && y <= 2200) out[k] = y; }
+  if (!out.region && out.appellation) out.region = regionFor(out.appellation);
+  if ((!out.name || out.name === out.appellation) && out.grapes) out.name = out.grapes.split(",")[0];
+  return out;
 }
 
 function tokens(s) { return new Set(String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length > 2)); }
@@ -791,8 +821,14 @@ function applySettings() {
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.setProperty("--accent", s.accent);
   $$("[data-llm]").forEach((el) => (el.hidden = el.dataset.llm !== s.llmProvider));
-  if (s.llmProvider === "webllm" && !webgpuAvailable()) $("#llmProgressText").textContent = "⚠ WebGPU non détecté : utilisez Chrome/Edge récent, ou Ollama.";
-  else if (s.llmProvider === "webllm") $("#llmProgressText").textContent = webllmReady(s.webllmModel) ? "Modèle chargé ✓" : "Le modèle sera téléchargé une seule fois puis mis en cache.";
+  if (s.llmProvider === "webllm") llmStatusText();
+}
+async function llmStatusText() {
+  const s = state.settings, el = $("#llmProgressText");
+  if (!(await webgpuUsable())) { el.textContent = "⚠ WebGPU indisponible ici : les scans utilisent les dictionnaires seuls. Sur iPhone il faut iOS 26 ou plus récent ; sur ordinateur, Chrome, Edge ou Safari récents."; return; }
+  const m = await resolveModel(s.webllmModel);
+  if (webllmReady(s.webllmModel)) { el.textContent = `${modelName(m)} chargé ✓ (${m.includes("q4f32") ? "variante f32" : "q4f16"})`; return; }
+  el.textContent = (await webllmCached(s.webllmModel)) ? `${modelName(m)} déjà téléchargé : il se charge au premier scan, même hors ligne.` : `${modelName(m)} sera téléchargé automatiquement au premier scan (une seule fois, puis gardé en cache). Vous pouvez aussi le télécharger maintenant, de préférence en Wi-Fi.`;
 }
 $("#btnLoadLlm").onclick = async () => {
   const bar = $("#llmProgress"), txt = $("#llmProgressText");
