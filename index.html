@@ -33,10 +33,13 @@
 
   <nav class="tabs" id="tabs">
     <button data-view="cave" class="active">🍷 Cave</button>
+    <button data-view="plan">🗄 Plan</button>
     <button data-view="garde">⏳ Garde</button>
     <button data-view="accords">🍽 Accords</button>
-    <button data-view="valeur">💶 Valeur &amp; assurance</button>
+    <button data-view="valeur">📊 Stats &amp; valeur</button>
+    <button data-view="achats">🛒 Achats &amp; listes</button>
     <button data-view="historique">📜 Historique</button>
+    <button data-view="guide">📚 Guide</button>
     <button data-view="reglages">⚙ Réglages</button>
   </nav>
 
@@ -50,16 +53,53 @@
         <select id="fColor"><option value="">Toutes couleurs</option></select>
         <select id="fStatus"><option value="">Tous états</option></select>
         <select id="fRegion"><option value="">Toutes régions</option></select>
+        <select id="fCellar" hidden><option value="">Toutes les caves</option></select>
         <select id="sort">
           <option value="status">Tri : priorité de dégustation</option>
           <option value="name">Tri : nom</option>
           <option value="vintage">Tri : millésime</option>
           <option value="value">Tri : valeur</option>
           <option value="added">Tri : ajout récent</option>
+          <option value="rating">Tri : mes notes</option>
         </select>
         <label class="chk"><input type="checkbox" id="showEmpty" /> épuisés</label>
+        <button class="btn sm ghost" id="btnMoreFilters" type="button" aria-expanded="false">Plus de filtres</button>
+      </div>
+      <div class="toolbar more-filters" id="moreFilters" hidden>
+        <select id="fTag"><option value="">Tous les tags</option></select>
+        <label class="inline">Millésime <input type="number" id="fYearMin" placeholder="de" min="1900" max="2100" /> <input type="number" id="fYearMax" placeholder="à" min="1900" max="2100" /></label>
+        <label class="inline">Prix max <input type="number" id="fPriceMax" min="0" step="1" /></label>
+        <select id="fRating"><option value="">Toutes notes</option><option value="3">★ 3 et plus</option><option value="4">★ 4 et plus</option><option value="4.5">★ 4,5 et plus</option><option value="none">Jamais notés</option></select>
+        <label class="chk"><input type="checkbox" id="fFav" /> favoris</label>
+        <label class="chk"><input type="checkbox" id="fUnplaced" /> non rangés dans le plan</label>
+        <button class="btn sm ghost" id="btnClearFilters" type="button">Effacer</button>
+      </div>
+      <div class="row-between list-head">
+        <div id="listCount" class="muted small"></div>
+        <div class="btn-row">
+          <button class="btn sm ghost" id="btnQrLabels" type="button" title="Imprimer des QR codes à coller sur les bouteilles (vins affichés)">🏷 Étiquettes QR</button>
+          <button class="btn sm ghost" id="btnShareList" type="button" title="Partager la liste affichée">↗ Partager</button>
+        </div>
       </div>
       <div id="wineList" class="wine-list"></div>
+    </section>
+
+    <!-- PLAN -->
+    <section id="view-plan" class="view">
+      <div class="card">
+        <div class="row-between">
+          <h2>Plan de la cave</h2>
+          <div class="btn-row">
+            <select id="planCellar"></select>
+            <button class="btn" id="btnAddRack" type="button">＋ Casier</button>
+          </div>
+        </div>
+        <p class="muted small">Chaque case est un emplacement de bouteille. Touchez une case vide pour y ranger une bouteille, une case pleine pour la voir, la sortir ou la déplacer. Le nombre de cases occupées suit les entrées et sorties.</p>
+        <div class="pair-form"><input id="planFind" type="search" placeholder="Surligner un vin (domaine, millésime…)" /></div>
+        <div id="planMsg" class="advice" hidden></div>
+        <div id="planUnplaced" class="muted small"></div>
+      </div>
+      <div id="racks" class="racks"></div>
     </section>
 
     <!-- GARDE -->
@@ -85,6 +125,12 @@
         <div id="pairResults"></div>
       </div>
       <div class="card">
+        <h2>Quelle bouteille ouvrir ?</h2>
+        <p class="muted small">Choisissez une envie : Cuvo propose des bouteilles de votre cave selon leur état de garde, leur prix et vos notes.</p>
+        <div class="chips" id="moodChips"></div>
+        <div id="moodResults"></div>
+      </div>
+      <div class="card">
         <h2>Demander au sommelier</h2>
         <p class="muted small">Question libre au LLM, avec votre cave en contexte (« que boire ce soir ? », « quoi ouvrir pour 8 personnes ? »).</p>
         <form id="askForm" class="pair-form">
@@ -92,6 +138,11 @@
           <button class="btn" type="submit">Demander</button>
         </form>
         <div id="askOut" class="ask-out"></div>
+        <details class="small">
+          <summary class="muted">Utiliser un autre assistant IA (Claude, ChatGPT, Mistral…)</summary>
+          <p class="muted small">Copiez un résumé de votre cave (vins en stock, état de garde, notes) et collez-le dans la conversation de l'assistant de votre choix, suivi de votre question.</p>
+          <button class="btn" id="btnCopyForAi" type="button">Copier ma cave pour un assistant IA</button>
+        </details>
       </div>
     </section>
 
@@ -99,8 +150,23 @@
     <section id="view-valeur" class="view">
       <div class="kpis" id="kpis"></div>
       <div class="grid2">
+        <div class="card"><h2>Évolution de la cave</h2><p class="muted small">Bouteilles en cave à la fin de chaque mois et valeur correspondante (aux valeurs actuelles), reconstruites à partir de l'historique.</p><div id="timeline"></div></div>
+        <div class="card"><h2>Consommation</h2><p class="muted small" id="drinkSummary"></p><div id="drinkChart"></div></div>
+      </div>
+      <div class="grid2 stats-grid">
         <div class="card"><h2>Par couleur</h2><div id="byColor" class="bars"></div></div>
         <div class="card"><h2>Par région</h2><div id="byRegion" class="bars"></div></div>
+        <div class="card"><h2>Par appellation</h2><div id="byAppellation" class="bars"></div></div>
+        <div class="card"><h2>Par millésime</h2><div id="byVintage" class="bars"></div></div>
+        <div class="card"><h2>Par cépage</h2><div id="byGrape" class="bars"></div></div>
+        <div class="card"><h2>Par format</h2><div id="byFormat" class="bars"></div></div>
+        <div class="card"><h2>Par état de garde</h2><div id="byStatus" class="bars"></div></div>
+        <div class="card" id="byCellarCard"><h2>Par cave</h2><div id="byCellar" class="bars"></div></div>
+      </div>
+      <div class="card">
+        <h2>Carte de la cave</h2>
+        <p class="muted small">Bouteilles par région viticole. Touchez une région pour filtrer la cave.</p>
+        <div class="map-wrap"><div id="map"></div><div id="mapOther" class="map-other"></div></div>
       </div>
       <div class="card">
         <div class="row-between">
@@ -110,17 +176,50 @@
             <button class="btn" id="btnPrint">Imprimer / PDF</button>
           </div>
         </div>
-        <p class="muted small">Valeur assurée = valeur estimée (ou prix d'achat si non renseignée) × (1 + marge d'assurance définie dans les réglages).</p>
+        <p class="muted small">Valeur assurée = valeur estimée (ou prix d'achat si non renseignée) × (1 + marge d'assurance définie dans les réglages). Les dates et lieux d'achat et les références de facture saisis dans les fiches figurent dans l'export.</p>
         <div class="table-wrap"><table id="invTable"></table></div>
+      </div>
+    </section>
+
+    <!-- ACHATS & LISTES -->
+    <section id="view-achats" class="view">
+      <div class="kpis" id="buyKpis"></div>
+      <div class="grid2">
+        <div class="card"><h2>Besoins par région</h2><p class="muted small">Stock comparé à ce que vous avez bu sur 12 mois : à racheter (moins de 6 mois de stock), à surveiller (moins d'un an) ou suffisant.</p><div id="needRegion"></div></div>
+        <div class="card"><h2>Besoins par couleur</h2><div id="needColor"></div></div>
+      </div>
+      <div class="card"><h2>À racheter</h2><p class="muted small">Favoris et vins bien notés presque épuisés.</p><div id="rebuyList"></div></div>
+      <div class="card">
+        <div class="row-between"><h2>Mes listes</h2>
+          <div class="seg" id="listTabs"></div>
+        </div>
+        <form id="listForm" class="pair-form">
+          <input id="listText" placeholder="Ajouter un vin à cette liste (ex. Morgon 2022, cadeau pour Julie…)" autocomplete="off" />
+          <button class="btn primary" type="submit">Ajouter</button>
+        </form>
+        <div id="listItems"></div>
       </div>
     </section>
 
     <!-- HISTORIQUE -->
     <section id="view-historique" class="view">
       <div class="card">
-        <h2>Entrées et sorties</h2>
+        <div class="row-between"><h2>Entrées et sorties</h2>
+          <div class="btn-row"><input type="search" id="histQ" placeholder="Filtrer" /><select id="histType"><option value="">Tout</option><option value="in">Entrées</option><option value="out">Sorties</option></select></div>
+        </div>
         <div id="historyList"></div>
       </div>
+    </section>
+
+    <!-- GUIDE -->
+    <section id="view-guide" class="view">
+      <div class="card">
+        <h2>Guide des vins</h2>
+        <p class="muted small">Repères rapides par région et par cépage, disponibles hors ligne. Le nombre entre parenthèses indique vos bouteilles en cave.</p>
+        <div class="pair-form"><input id="guideQ" type="search" placeholder="Chercher une région, une appellation, un cépage…" /></div>
+      </div>
+      <div id="guideRegions" class="guide-grid"></div>
+      <div class="card"><h2>Cépages</h2><div id="guideGrapes" class="table-wrap"></div></div>
     </section>
 
     <!-- REGLAGES -->
@@ -198,6 +297,24 @@
           </div>
           <input type="file" id="importInput" accept="application/json,.json" hidden />
         </div>
+        <div class="card">
+          <h2>Caves</h2>
+          <p class="muted small">Gérez plusieurs caves (maison, campagne, cave de garde chez un caviste…). Chaque vin peut être rattaché à une cave ; filtres, plan et statistiques en tiennent compte.</p>
+          <div id="cellarList"></div>
+          <form id="cellarForm" class="pair-form"><input id="cellarNew" placeholder="Nom d'une nouvelle cave" /><button class="btn" type="submit">Ajouter</button></form>
+        </div>
+        <div class="card">
+          <h2>Importer et exporter</h2>
+          <p class="muted small"><b>Tableur :</b> importez une cave depuis Excel ou CSV (colonnes reconnues automatiquement, à vérifier). <b>Facture :</b> photo ou capture d'écran d'une facture de caviste, les lignes de vin sont détectées.</p>
+          <div class="btn-row">
+            <label class="btn">Importer un tableur…<input type="file" id="sheetInput" accept=".csv,.tsv,.txt,.xlsx,.xls,.ods,text/csv" hidden /></label>
+            <label class="btn">Importer une facture…<input type="file" id="invoiceInput" accept="image/*" hidden /></label>
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="btnExportCsvAll" type="button">Exporter tout (CSV)</button>
+            <button class="btn" id="btnExportXlsx" type="button">Exporter tout (Excel)</button>
+          </div>
+        </div>
         <div class="card" id="syncCard">
           <h2>Synchronisation entre appareils</h2>
           <p class="muted small">Retrouvez la même cave sur iPhone, iMac, etc. La cave est copiée dans un <b>Gist secret</b> de votre compte GitHub (gratuit). Chaque appareil garde sa copie et marche hors ligne ; les modifications sont fusionnées vin par vin dès que le réseau revient.</p>
@@ -237,19 +354,33 @@
         <label>Domaine / château <input name="domaine" /></label>
         <label>Appellation <input name="appellation" list="appList" /></label>
         <label>Région <input name="region" list="regionList" /></label>
+        <label>Pays <input name="country" list="countryList" placeholder="France" /></label>
         <label>Couleur <select name="color"></select></label>
         <label>Millésime <input name="vintage" type="number" min="1900" max="2100" /></label>
         <label>Cépages <input name="grapes" /></label>
+        <label>Alcool (% vol.) <input name="alcohol" type="number" min="0" max="25" step="0.5" /></label>
         <label>Quantité <input name="quantity" type="number" min="0" step="1" value="1" /></label>
         <label>Format
-          <select name="format"><option value="0.375">Demi (37,5 cl)</option><option value="0.75" selected>Bouteille (75 cl)</option><option value="1.5">Magnum (1,5 L)</option><option value="3">Jéroboam (3 L)</option></select>
+          <select name="format"><option value="0.2">Quart (20 cl)</option><option value="0.375">Demi (37,5 cl)</option><option value="0.5">50 cl</option><option value="0.62">Clavelin (62 cl)</option><option value="0.75" selected>Bouteille (75 cl)</option><option value="1">Litre</option><option value="1.5">Magnum (1,5 L)</option><option value="3">Jéroboam / double magnum (3 L)</option><option value="4.5">Réhoboam (4,5 L)</option><option value="6">Mathusalem / impériale (6 L)</option><option value="9">Salmanazar (9 L)</option><option value="12">Balthazar (12 L)</option><option value="15">Nabuchodonosor (15 L)</option></select>
         </label>
         <label>Prix d'achat unitaire <input name="price" type="number" min="0" step="0.01" /></label>
         <label>Valeur estimée unitaire <input name="value" type="number" min="0" step="0.01" placeholder="= prix d'achat" /></label>
+        <label>Cave <input name="cellar" list="cellarListDl" placeholder="(cave principale)" /></label>
         <label>Emplacement / casier <input name="location" /></label>
         <label>Boire à partir de <input name="drinkFrom" type="number" min="1900" max="2200" /></label>
         <label>Boire avant <input name="drinkTo" type="number" min="1900" max="2200" /></label>
+        <label>Acheté le <input name="purchasedAt" type="date" /></label>
+        <label>Acheté chez <input name="supplier" list="supplierList" placeholder="caviste, domaine, salon…" /></label>
+        <label>Réf. facture / justificatif <input name="invoiceRef" /></label>
+        <label>Notes de critiques <input name="critics" placeholder="ex. RP 94, guide 2 étoiles" /></label>
+        <label class="span2">Tags <input name="tags" list="tagList" placeholder="séparés par des virgules : bio, cadeau, mariage…" /></label>
         <label class="span2">Notes <textarea name="notes" rows="2"></textarea></label>
+        <div class="span2 photo-row">
+          <img id="formPhoto" alt="" hidden />
+          <label class="btn sm ghost">📷 Photo de l'étiquette<input type="file" id="formPhotoInput" accept="image/*" capture="environment" hidden /></label>
+          <button type="button" class="btn sm ghost" id="formPhotoDel" hidden>Retirer la photo</button>
+          <label class="chk"><input type="checkbox" name="favorite" /> ★ Favori</label>
+        </div>
       </div>
       <div id="gardeHint" class="muted small"></div>
       <div class="btn-row end">
@@ -279,11 +410,78 @@
     </div>
     <div class="progress"><div id="scanProgress"></div></div>
     <div id="scanStatus" class="muted small"></div>
+    <p class="muted small">Astuce : une bouteille avec une étiquette QR Cuvo est reconnue tout de suite, caméra ou photo.</p>
     <details id="ocrDetails" hidden><summary>Texte lu</summary><pre id="ocrText"></pre></details>
     <div id="scanResult"></div>
   </dialog>
 
+  <!-- Modale fiche détaillée -->
+  <dialog id="detailDialog" class="modal">
+    <div class="row-between"><h2 id="dTitle"></h2><button type="button" class="icon-btn" data-close>✕</button></div>
+    <div id="dBody"></div>
+  </dialog>
+
+  <!-- Modale casier -->
+  <dialog id="rackDialog" class="modal small-modal">
+    <form id="rackForm" method="dialog">
+      <div class="row-between"><h2 id="rackTitle">Nouveau casier</h2><button type="button" class="icon-btn" data-close>✕</button></div>
+      <label>Nom <input name="name" required placeholder="Casier A, Armoire, Étagère du haut…" /></label>
+      <label>Cave <select name="cellar"></select></label>
+      <div class="form-grid">
+        <label>Rangées <input name="rows" type="number" min="1" max="40" value="6" required /></label>
+        <label>Colonnes <input name="cols" type="number" min="1" max="40" value="8" required /></label>
+      </div>
+      <div class="btn-row end">
+        <button type="button" class="btn danger" id="rackDelete" hidden>Supprimer</button>
+        <button type="button" class="btn ghost" data-close>Annuler</button>
+        <button type="submit" class="btn primary">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modale case du plan -->
+  <dialog id="cellDialog" class="modal small-modal">
+    <div class="row-between"><h2 id="cellTitle"></h2><button type="button" class="icon-btn" data-close>✕</button></div>
+    <div id="cellBody"></div>
+  </dialog>
+
+  <!-- Modale dégustation -->
+  <dialog id="tasteDialog" class="modal small-modal">
+    <form id="tasteForm" method="dialog">
+      <div class="row-between"><h2 id="tasteTitle">Dégustation</h2><button type="button" class="icon-btn" data-close>✕</button></div>
+      <div class="stars" id="tasteStars" role="radiogroup" aria-label="Note"></div>
+      <div class="form-grid">
+        <label>Date <input name="date" type="date" required /></label>
+        <label>Occasion <input name="occasion" placeholder="dîner, anniversaire…" /></label>
+      </div>
+      <label>Commentaire <textarea name="note" rows="3" placeholder="Nez, bouche, évolution, avec quel plat…"></textarea></label>
+      <div class="btn-row end">
+        <button type="button" class="btn ghost" data-close>Annuler</button>
+        <button type="submit" class="btn primary">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modale import (tableur ou facture) -->
+  <dialog id="importDialog" class="modal wide-modal">
+    <div class="row-between"><h2 id="importTitle">Importer</h2><button type="button" class="icon-btn" data-close>✕</button></div>
+    <div class="progress"><div id="importProgress"></div></div>
+    <div id="importStatus" class="muted small"></div>
+    <div id="importMapping" class="mapping"></div>
+    <div class="table-wrap"><table id="importTable"></table></div>
+    <div class="btn-row end">
+      <button type="button" class="btn ghost" data-close>Annuler</button>
+      <button type="button" class="btn primary" id="importGo" disabled>Ajouter à la cave</button>
+    </div>
+  </dialog>
+
+  <div id="qrSheet" class="qr-sheet" hidden></div>
+
   <datalist id="appList"></datalist>
+  <datalist id="cellarListDl"></datalist>
+  <datalist id="tagList"></datalist>
+  <datalist id="supplierList"></datalist>
+  <datalist id="countryList"><option value="France"><option value="Italie"><option value="Espagne"><option value="Portugal"><option value="Allemagne"><option value="Suisse"><option value="Autriche"><option value="États-Unis"><option value="Argentine"><option value="Chili"><option value="Afrique du Sud"><option value="Australie"><option value="Nouvelle-Zélande"></datalist>
   <datalist id="regionList"></datalist>
   <div id="toast" class="toast" hidden></div>
 
