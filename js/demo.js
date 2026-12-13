@@ -1,0 +1,15 @@
+// Données d'exemple (prix indicatifs, à remplacer par les vôtres).
+export const DEMO_WINES = [
+  { name: "Château Lynch-Bages", domaine: "Château Lynch-Bages", appellation: "Pauillac", region: "Bordeaux", color: "rouge", vintage: 2015, grapes: "Cabernet sauvignon, merlot", quantity: 3, format: "0.75", price: 95, value: 130, location: "Casier A1" },
+  { name: "Chablis Premier Cru Montmains", domaine: "Domaine Laroche", appellation: "Chablis", region: "Bourgogne", color: "blanc", vintage: 2021, grapes: "Chardonnay", quantity: 6, format: "0.75", price: 32, value: "", location: "Casier B2" },
+  { name: "Sancerre Les Monts Damnés", domaine: "Domaine Vacheron", appellation: "Sancerre", region: "Loire", color: "blanc", vintage: 2022, grapes: "Sauvignon blanc", quantity: 4, format: "0.75", price: 28, value: "", location: "Casier B3" },
+  { name: "Morgon Côte du Py", domaine: "Jean Foillard", appellation: "Morgon", region: "Beaujolais", color: "rouge", vintage: 2019, grapes: "Gamay", quantity: 5, format: "0.75", price: 29, value: 35, location: "Casier C1" },
+  { name: "Châteauneuf-du-Pape", domaine: "Domaine du Vieux Télégraphe", appellation: "Châteauneuf-du-Pape", region: "Rhône", color: "rouge", vintage: 2016, grapes: "Grenache, syrah, mourvèdre", quantity: 2, format: "1.5", price: 120, value: 150, location: "Bas, magnums" },
+  { name: "Gevrey-Chambertin Vieilles Vignes", domaine: "Domaine Fourrier", appellation: "Gevrey-Chambertin", region: "Bourgogne", color: "rouge", vintage: 2017, grapes: "Pinot noir", quantity: 2, format: "0.75", price: 85, value: 110, location: "Casier A3" },
+  { name: "Brut Réserve", domaine: "Champagne Charles Heidsieck", appellation: "Champagne", region: "Champagne", color: "effervescent", vintage: "", grapes: "Chardonnay, pinot noir, meunier", quantity: 3, format: "0.75", price: 55, value: "", location: "Frigo" },
+  { name: "Château Suduiraut", domaine: "Château Suduiraut", appellation: "Sauternes", region: "Bordeaux", color: "liquoreux", vintage: 2011, grapes: "Sémillon, sauvignon", quantity: 2, format: "0.375", price: 35, value: 40, location: "Casier D1" },
+  { name: "Muscadet Sèvre et Maine sur lie", domaine: "Domaine de l'Écu", appellation: "Muscadet", region: "Loire", color: "blanc", vintage: 2023, grapes: "Melon de Bourgogne", quantity: 6, format: "0.75", price: 14, value: "", location: "Casier B1" },
+  { name: "Riesling Grand Cru Schlossberg", domaine: "Domaine Weinbach", appellation: "Alsace", region: "Alsace", color: "blanc", vintage: 2019, grapes: "Riesling", quantity: 2, format: "0.75", price: 48, value: "", location: "Casier B4" },
+  { name: "Madiran Montus", domaine: "Château Montus", appellation: "Madiran", region: "Sud-Ouest", color: "rouge", vintage: 2014, grapes: "Tannat", quantity: 3, format: "0.75", price: 30, value: 38, location: "Casier C3" },
+  { name: "Côtes de Provence rosé", domaine: "Domaine Ott", appellation: "Côtes de Provence", region: "Provence", color: "rose", vintage: 2022, grapes: "Grenache, cinsault", quantity: 4, format: "0.75", price: 25, value: "", location: "Frigo" },
+];

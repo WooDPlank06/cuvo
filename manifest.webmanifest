@@ -1,0 +1,2 @@
+{ "name": "Cuvo", "short_name": "Cuvo", "description": "Gestion de cave à vin", "start_url": ".", "display": "standalone", "background_color": "#1a0a0e", "theme_color": "#2a0f14", "lang": "fr",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

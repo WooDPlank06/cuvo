@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="bordeaux">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Cuvo</title>
+  <meta name="theme-color" content="#2a0f14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Cuvo" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icon.svg" alt="" class="logo" />
+      <div>
+        <h1 id="cellarName">Ma cave</h1>
+        <div class="sub" id="headerStats">—</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="saveState" class="save-state" title="État de l'enregistrement">●</span>
+      <button id="syncState" class="sync-state" type="button" title="Synchronisation entre appareils" hidden>☁</button>
+      <button class="btn ghost" id="btnScanOut" title="Sortir une bouteille en scannant l'étiquette">⤴ Sortir</button>
+      <button class="btn" id="btnScanIn" title="Ajouter une bouteille en scannant l'étiquette">📷 Scanner</button>
+      <button class="btn primary" id="btnAdd">＋ Ajouter</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button data-view="cave" class="active">🍷 Cave</button>
+    <button data-view="garde">⏳ Garde</button>
+    <button data-view="accords">🍽 Accords</button>
+    <button data-view="valeur">💶 Valeur &amp; assurance</button>
+    <button data-view="historique">📜 Historique</button>
+    <button data-view="reglages">⚙ Réglages</button>
+  </nav>
+
+  <div id="alertBar" class="alert-bar" hidden></div>
+
+  <main>
+    <!-- CAVE -->
+    <section id="view-cave" class="view active">
+      <div class="toolbar">
+        <input type="search" id="q" placeholder="Rechercher (domaine, appellation, millésime, casier…)" />
+        <select id="fColor"><option value="">Toutes couleurs</option></select>
+        <select id="fStatus"><option value="">Tous états</option></select>
+        <select id="fRegion"><option value="">Toutes régions</option></select>
+        <select id="sort">
+          <option value="status">Tri : priorité de dégustation</option>
+          <option value="name">Tri : nom</option>
+          <option value="vintage">Tri : millésime</option>
+          <option value="value">Tri : valeur</option>
+          <option value="added">Tri : ajout récent</option>
+        </select>
+        <label class="chk"><input type="checkbox" id="showEmpty" /> épuisés</label>
+      </div>
+      <div id="wineList" class="wine-list"></div>
+    </section>
+
+    <!-- GARDE -->
+    <section id="view-garde" class="view">
+      <div class="card">
+        <h2>Fenêtres de garde</h2>
+        <p class="muted">Barre claire : période où le vin est buvable. Partie pleine : apogée. Trait vertical : aujourd'hui. Les fenêtres en pointillés sont estimées automatiquement (appellation + couleur) ; saisissez vos propres dates dans la fiche pour les remplacer.</p>
+        <div id="gardeLegend" class="legend"></div>
+        <div id="gardeChart" class="garde-chart"></div>
+      </div>
+    </section>
+
+    <!-- ACCORDS -->
+    <section id="view-accords" class="view">
+      <div class="card">
+        <h2>Accord mets-vins</h2>
+        <form id="pairForm" class="pair-form">
+          <input id="dish" placeholder="Ex. : poisson sauce citron, gigot d'agneau, plateau de fromages…" autocomplete="off" />
+          <button class="btn primary" type="submit">Suggérer</button>
+        </form>
+        <div class="chips" id="dishChips"></div>
+        <div id="pairStatus" class="muted small"></div>
+        <div id="pairResults"></div>
+      </div>
+      <div class="card">
+        <h2>Demander au sommelier</h2>
+        <p class="muted small">Question libre au LLM, avec votre cave en contexte (« que boire ce soir ? », « quoi ouvrir pour 8 personnes ? »).</p>
+        <form id="askForm" class="pair-form">
+          <input id="askQ" placeholder="Votre question…" autocomplete="off" />
+          <button class="btn" type="submit">Demander</button>
+        </form>
+        <div id="askOut" class="ask-out"></div>
+      </div>
+    </section>
+
+    <!-- VALEUR -->
+    <section id="view-valeur" class="view">
+      <div class="kpis" id="kpis"></div>
+      <div class="grid2">
+        <div class="card"><h2>Par couleur</h2><div id="byColor" class="bars"></div></div>
+        <div class="card"><h2>Par région</h2><div id="byRegion" class="bars"></div></div>
+      </div>
+      <div class="card">
+        <div class="row-between">
+          <h2>Inventaire pour l'assurance</h2>
+          <div class="btn-row">
+            <button class="btn" id="btnCsv">Exporter CSV</button>
+            <button class="btn" id="btnPrint">Imprimer / PDF</button>
+          </div>
+        </div>
+        <p class="muted small">Valeur assurée = valeur estimée (ou prix d'achat si non renseignée) × (1 + marge d'assurance définie dans les réglages).</p>
+        <div class="table-wrap"><table id="invTable"></table></div>
+      </div>
+    </section>
+
+    <!-- HISTORIQUE -->
+    <section id="view-historique" class="view">
+      <div class="card">
+        <h2>Entrées et sorties</h2>
+        <div id="historyList"></div>
+      </div>
+    </section>
+
+    <!-- REGLAGES -->
+    <section id="view-reglages" class="view">
+      <div class="grid2">
+        <div class="card">
+          <h2>Apparence</h2>
+          <label>Nom de la cave <input id="setName" /></label>
+          <label>Thème
+            <select id="setTheme">
+              <option value="bordeaux">Bordeaux (sombre)</option>
+              <option value="cave">Cave voûtée (pierre)</option>
+              <option value="champagne">Champagne (clair)</option>
+              <option value="auto">Auto (système)</option>
+            </select>
+          </label>
+          <label>Couleur d'accent <input type="color" id="setAccent" /></label>
+          <label>Affichage
+            <select id="setDensity"><option value="cards">Cartes</option><option value="compact">Liste compacte</option></select>
+          </label>
+          <label class="chk"><input type="checkbox" id="setThumbs" /> Afficher les photos d'étiquette</label>
+        </div>
+        <div class="card">
+          <h2>Unités et calculs</h2>
+          <label>Devise
+            <select id="setCurrency"><option>EUR</option><option>USD</option><option>GBP</option><option>CHF</option></select>
+          </label>
+          <label>Température de service
+            <select id="setTemp"><option value="C">°C</option><option value="F">°F</option></select>
+          </label>
+          <label>Volume
+            <select id="setVolume"><option value="bottles">Bouteilles</option><option value="liters">Litres</option></select>
+          </label>
+          <label>Alerte « à boire vite » (années avant la fin de garde) <input type="number" id="setSoon" min="0" max="5" step="1" /></label>
+          <label>Marge d'assurance (%) <input type="number" id="setMargin" min="0" max="100" step="5" /></label>
+        </div>
+        <div class="card">
+          <h2>Petit LLM (sommelier)</h2>
+          <label>Moteur
+            <select id="setLlm">
+              <option value="rules">Aucun : règles intégrées (hors ligne, instantané)</option>
+              <option value="webllm">WebLLM : modèle dans le navigateur (WebGPU, privé)</option>
+              <option value="ollama">Ollama : modèle local sur cet ordinateur</option>
+              <option value="openai">API compatible OpenAI (LM Studio, llama.cpp…)</option>
+            </select>
+          </label>
+          <div data-llm="webllm"><label>Modèle <select id="setWebllmModel"></select></label>
+            <button class="btn" id="btnLoadLlm" type="button">Télécharger / charger le modèle</button>
+            <div class="progress"><div id="llmProgress"></div></div>
+            <div id="llmProgressText" class="muted small"></div>
+          </div>
+          <div data-llm="ollama">
+            <label>URL <input id="setOllamaUrl" /></label>
+            <label>Modèle <input id="setOllamaModel" placeholder="qwen2.5:1.5b" /></label>
+          </div>
+          <div data-llm="openai">
+            <label>URL de base <input id="setOpenaiUrl" placeholder="http://localhost:1234/v1" /></label>
+            <label>Modèle <input id="setOpenaiModel" /></label>
+            <label>Clé API (stockée localement) <input id="setOpenaiKey" type="password" /></label>
+          </div>
+          <button class="btn ghost" id="btnTestLlm" type="button">Tester</button>
+          <div id="llmTestOut" class="muted small"></div>
+        </div>
+        <div class="card">
+          <h2>Fichier cave et mise à jour auto</h2>
+          <p class="muted small">Tout est enregistré automatiquement dans le navigateur. Liez un fichier <code>cave.json</code> pour qu'il soit réécrit à chaque modification (Chrome / Edge).</p>
+          <div id="fileState" class="muted small"></div>
+          <div class="btn-row">
+            <button class="btn" id="btnLinkFile">Lier un fichier cave…</button>
+            <button class="btn" id="btnOpenFile">Ouvrir un fichier…</button>
+            <button class="btn" id="btnExport">Télécharger cave.json</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn ghost" id="btnDemo">Charger des données d'exemple</button>
+            <button class="btn danger" id="btnReset">Tout effacer</button>
+          </div>
+          <input type="file" id="importInput" accept="application/json,.json" hidden />
+        </div>
+        <div class="card" id="syncCard">
+          <h2>Synchronisation entre appareils</h2>
+          <p class="muted small">Retrouvez la même cave sur iPhone, iMac, etc. La cave est copiée dans un <b>Gist secret</b> de votre compte GitHub (gratuit). Chaque appareil garde sa copie et marche hors ligne ; les modifications sont fusionnées vin par vin dès que le réseau revient.</p>
+          <div id="syncSetup">
+            <p class="small"><b>Premier appareil :</b> créez un jeton GitHub avec le seul droit « gist » (<a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=Cuvo" target="_blank" rel="noopener">lien direct</a>), collez-le ici puis activez.</p>
+            <label>Jeton GitHub <input id="syncToken" type="password" autocomplete="off" placeholder="ghp_…" /></label>
+            <label>ID ou lien du Gist (facultatif : retrouvé ou créé automatiquement) <input id="syncGist" autocomplete="off" /></label>
+            <div class="btn-row"><button class="btn primary" id="btnSyncConnect" type="button">Activer la synchronisation</button></div>
+            <p class="small"><b>Autre appareil :</b> collez le code de liaison copié depuis un appareil déjà synchronisé.</p>
+            <label>Code de liaison <input id="syncCode" autocomplete="off" placeholder="CUVO1-…" /></label>
+            <div id="syncSetupMsg" class="muted small"></div>
+          </div>
+          <div id="syncOn" hidden>
+            <div id="syncStatus" class="muted small"></div>
+            <div class="btn-row">
+              <button class="btn primary" id="btnSyncNow" type="button">Synchroniser maintenant</button>
+              <a class="btn ghost" id="syncGistLink" target="_blank" rel="noopener">Voir le Gist</a>
+              <button class="btn danger" id="btnSyncOff" type="button">Déconnecter cet appareil</button>
+            </div>
+            <details>
+              <summary class="small">Ajouter un autre appareil</summary>
+              <p class="muted small">Copiez ce code et collez-le dans Réglages › Synchronisation sur l'autre appareil (le presse-papiers universel ou AirDrop marchent entre iMac et iPhone). Il contient votre jeton : ne le partagez pas.</p>
+              <div class="pair-form"><input id="syncCodeOut" readonly /><button class="btn" id="btnSyncCopy" type="button">Copier</button></div>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modale fiche vin -->
+  <dialog id="wineDialog" class="modal">
+    <form id="wineForm" method="dialog">
+      <div class="row-between"><h2 id="wineFormTitle">Ajouter un vin</h2><button type="button" class="icon-btn" data-close>✕</button></div>
+      <div class="form-grid">
+        <label class="span2">Nom / cuvée <input name="name" required /></label>
+        <label>Domaine / château <input name="domaine" /></label>
+        <label>Appellation <input name="appellation" list="appList" /></label>
+        <label>Région <input name="region" list="regionList" /></label>
+        <label>Couleur <select name="color"></select></label>
+        <label>Millésime <input name="vintage" type="number" min="1900" max="2100" /></label>
+        <label>Cépages <input name="grapes" /></label>
+        <label>Quantité <input name="quantity" type="number" min="0" step="1" value="1" /></label>
+        <label>Format
+          <select name="format"><option value="0.375">Demi (37,5 cl)</option><option value="0.75" selected>Bouteille (75 cl)</option><option value="1.5">Magnum (1,5 L)</option><option value="3">Jéroboam (3 L)</option></select>
+        </label>
+        <label>Prix d'achat unitaire <input name="price" type="number" min="0" step="0.01" /></label>
+        <label>Valeur estimée unitaire <input name="value" type="number" min="0" step="0.01" placeholder="= prix d'achat" /></label>
+        <label>Emplacement / casier <input name="location" /></label>
+        <label>Boire à partir de <input name="drinkFrom" type="number" min="1900" max="2200" /></label>
+        <label>Boire avant <input name="drinkTo" type="number" min="1900" max="2200" /></label>
+        <label class="span2">Notes <textarea name="notes" rows="2"></textarea></label>
+      </div>
+      <div id="gardeHint" class="muted small"></div>
+      <div class="btn-row end">
+        <button type="button" class="btn ghost" id="btnLlmFill" title="Compléter garde / cépages avec le LLM">✨ Compléter avec le LLM</button>
+        <button type="button" class="btn ghost" data-close>Annuler</button>
+        <button type="submit" class="btn primary">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modale scan -->
+  <dialog id="scanDialog" class="modal">
+    <div class="row-between"><h2 id="scanTitle">Scanner une étiquette</h2><button type="button" class="icon-btn" data-close>✕</button></div>
+    <div class="seg" id="scanMode">
+      <button data-mode="in" class="active">Entrée en cave</button>
+      <button data-mode="out">Sortie de cave</button>
+    </div>
+    <div class="scan-area">
+      <video id="scanVideo" playsinline muted></video>
+      <img id="scanPreview" alt="" hidden />
+      <div class="scan-frame"></div>
+    </div>
+    <div class="btn-row">
+      <button class="btn" id="btnCam">Activer la caméra</button>
+      <button class="btn primary" id="btnShot" disabled>Capturer</button>
+      <label class="btn ghost">Choisir une photo<input type="file" id="scanFile" accept="image/*" capture="environment" hidden /></label>
+    </div>
+    <div class="progress"><div id="scanProgress"></div></div>
+    <div id="scanStatus" class="muted small"></div>
+    <details id="ocrDetails" hidden><summary>Texte lu</summary><pre id="ocrText"></pre></details>
+    <div id="scanResult"></div>
+  </dialog>
+
+  <datalist id="appList"></datalist>
+  <datalist id="regionList"></datalist>
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
