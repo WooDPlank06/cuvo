@@ -351,3 +351,15 @@ export function labelScore(text, extra = "") {
   const real = toks(text).filter((w) => w.length >= 3 && /[AEIOUY]/.test(w) && !/(.)\1\1/.test(w)).length;
   return (p.vintage ? 3 : 0) + (p.appellation ? 4 : 0) + (p.color ? 1.5 : 0) + (p.grapes ? 2.5 : 0) + (p.domaine ? 2 : 0) + (p.alcohol ? 1 : 0) + Math.min(real, 25) * 0.15;
 }
+
+// Le texte lu contient-il (à peu près) cette expression ? Sert à vérifier une proposition du LLM.
+export function supportedBy(text, phrase) {
+  const ws = toks(text), pw = toks(phrase);
+  if (!pw.length) return false;
+  if (findPhrase(ws, phrase, true).length) return true;
+  // Sinon : au moins la moitié des mots significatifs retrouvés (mots coupés ou dans le désordre).
+  const GENERIC = /^(CHATEAU|DOMAINE|CAVEAU|CAVE|CAVES|CLOS|MAISON|COTES|COTE|COTEAUX|GRAND|CRU|VIEILLES|VIGNES|CUVEE|RESERVE|SAINT|SAINTE|BLANC|ROUGE|ROSE|VIN|VINS|LES|DES|DU|DE|LA|LE)$/;
+  const sig = pw.filter((w) => w.length >= 4 && !GENERIC.test(w));
+  const hit = sig.filter((w) => ws.some((x) => lev(x, w, Math.ceil(w.length / 4)) <= Math.ceil(w.length / 4) || (x.length >= 4 && w.startsWith(x))));
+  return sig.length > 0 && hit.length / sig.length >= 0.5;
+}

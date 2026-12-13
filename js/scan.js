@@ -100,10 +100,36 @@ function cleanText(data) {
   }
   return lines.length ? lines.join("\n") : (data.text || "");
 }
+// Mise en page : chaque ligne avec la hauteur de ses lettres (relative à l'image) et sa position.
+// Le plus gros texte est souvent le producteur ou l'appellation, mais ça change d'une bouteille à l'autre :
+// le LLM s'en sert comme indice, pas comme règle.
+function layoutOf(data, H) {
+  const out = [];
+  for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+    const ws = (l.words || []).filter((w) => w.confidence >= 30 && /[\p{L}\p{N}]{2}/u.test(w.text));
+    if (!ws.length) continue;
+    const hs = ws.map((w) => w.bbox.y1 - w.bbox.y0).sort((a, b) => a - b);
+    const cy = (l.bbox.y0 + l.bbox.y1) / 2 / H;
+    out.push({ text: ws.map((w) => w.text).join(" "), h: hs[Math.floor(hs.length / 2)] / H, y: cy, conf: Math.round(ws.reduce((a, w) => a + w.confidence, 0) / ws.length) });
+  }
+  return out;
+}
 async function pass(w, canvas, psm) {
   await w.setParameters({ tessedit_pageseg_mode: String(psm), preserve_interword_spaces: "1" });
   const { data } = await w.recognize(canvas, {}, { text: true, blocks: true });
-  return { text: cleanText(data), raw: data.text || "", confidence: data.confidence || 0 };
+  return { text: cleanText(data), raw: data.text || "", confidence: data.confidence || 0, layout: layoutOf(data, canvas.height) };
+}
+
+// Texte clair sur fond sombre (étiquettes noires, bordeaux, dorures) : niveaux de gris inversés.
+export function invertVariant(c) {
+  const g = grayStretch(c);
+  for (let p = 0; p < g.length; p++) g[p] = 255 - g[p];
+  return toCanvas(g, c.width, c.height);
+}
+function isDark(source, rect) {
+  const c = prepare(source, { rect, target: 120 }), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  let m = 0; for (let i = 0; i < d.length; i += 4) m += d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+  return m / (d.length / 4) < 100;
 }
 
 // Plusieurs lectures (contraste, seuillage, recadrage central, rotations), la plus « vinicole » l'emporte.
@@ -111,10 +137,14 @@ async function pass(w, canvas, psm) {
 export async function readLabel(source, onProgress, { rect = null, scoreFn = null } = {}) {
   const w = await getWorker(onProgress);
   const score = (r) => (scoreFn ? scoreFn(r.text, r.raw) : 0) + r.confidence / 40;
+  const dark = isDark(source, rect);
   const plans = [
+    ...(dark ? [{ label: "texte clair", rect, rotate: 0, variant: invertVariant, psm: 11 }] : []),
     { label: "contraste", rect, rotate: 0, variant: grayVariant, psm: 11 },
     { label: "seuillage", rect, rotate: 0, variant: binaryVariant, psm: 11 },
     { label: "bloc", rect, rotate: 0, variant: grayVariant, psm: 3 },
+    // Très gros caractères (noms de domaine en vedette) : mieux lus sur une image plus petite.
+    { label: "grands caractères", rect, rotate: 0, variant: binaryVariant, psm: 11, target: 1000 },
     { label: "centre", rect: rect ? null : { x: 0.18, y: 0.1, w: 0.64, h: 0.8 }, rotate: 0, variant: binaryVariant, psm: 11 },
     { label: "rotation 90°", rect, rotate: 90, variant: grayVariant, psm: 11 },
     { label: "rotation 270°", rect, rotate: 270, variant: grayVariant, psm: 11 },
@@ -130,7 +160,7 @@ export async function readLabel(source, onProgress, { rect = null, scoreFn = nul
     if (!best || r.score > best.score) best = r;
     // Assez d'indices (millésime + appellation ou cépage…) : inutile de continuer.
     if (scoreFn && best.score >= 14 && i >= 1) break;
-    if (i >= 3 && best.score >= 7) break; // les rotations ne servent que si rien n'a été lu
+    if (i >= 4 && best.score >= 7) break; // recadrage et rotations seulement si presque rien n'a été lu
   }
   onProgress && onProgress(1, "terminé");
   // Les autres lectures servent à compléter les champs manquants (ex. millésime lu sur une seule).

@@ -1,4 +1,4 @@
-import { COLORS, STATUS, gardeWindow, gardeStatus, defaultGarde, rulePairing, heuristicParseLabel, labelScore, regionFor, KNOWN_APPELLATIONS } from "./data.js";
+import { COLORS, STATUS, gardeWindow, gardeStatus, defaultGarde, rulePairing, heuristicParseLabel, labelScore, supportedBy, regionFor, KNOWN_APPELLATIONS } from "./data.js";
 import { WEBLLM_MODELS, llmLabel, loadWebLLM, webllmReady, webgpuAvailable, webgpuUsable, webllmCached, resolveModel, modelName, llmParseLabel, llmPairing, llmAsk, llmParseInvoice } from "./llm.js";
 import { ocr, readLabel, fileToImage, startCamera, stopCamera, thumbnail } from "./scan.js";
 import { consumption, purchaseAdvice, timeline, monthlyDrinks, MOODS, moodPicks } from "./insights.js";
@@ -571,10 +571,10 @@ async function runScan(source, rect = null) {
   llmBar.parentElement.hidden = false; llmBar.style.width = "0";
   llmTxt.textContent = `Affinage par ${llmLabel(state.settings)}…`;
   try {
-    const text = [res.text, ...(res.others || []).slice(0, 1).map((o) => o.text)].join("\n---\n");
-    const j = await llmParseLabel(state.settings, text, parsed, { onProgress: (p, t) => { if (token !== runScan.token) return; llmBar.style.width = Math.round(p * 100) + "%"; llmTxt.textContent = t; } });
+    const { prompt, all } = llmInput(res);
+    const j = await llmParseLabel(state.settings, prompt, parsed, { onProgress: (p, t) => { if (token !== runScan.token) return; llmBar.style.width = Math.round(p * 100) + "%"; llmTxt.textContent = t; } });
     if (token !== runScan.token || !scanDialog.open) return;
-    show(mergeLlm(parsed, j), `(affiné par ${modelName(state.settings.webllmModel)})`);
+    show(mergeLlm(parsed, j, all), `(affiné par ${modelName(state.settings.webllmModel)})`);
     llmTxt.textContent = `✓ Affiné par ${llmLabel(state.settings)}.`;
   } catch (e) {
     if (token === runScan.token) llmTxt.textContent = `LLM indisponible, lecture par dictionnaires. (${e.message})`;
@@ -582,14 +582,45 @@ async function runScan(source, rect = null) {
   llmBar.parentElement.hidden = true;
 }
 
-// Fusion prudente : les champs sûrs des dictionnaires priment ; les propositions du LLM sont vérifiées.
-function mergeLlm(rules, j) {
+// Ce qu'on donne au LLM : toutes les lectures (même les mots peu sûrs) et la mise en page de l'étiquette
+// (taille et position de chaque ligne), car polices et dispositions changent d'une bouteille à l'autre.
+function llmInput(res) {
+  const reads = [res, ...(res.others || [])];
+  const lines = new Map();
+  for (const r of reads) for (const l of r.layout || []) {
+    const k = l.text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    // Bruit des dessins (« Ig’ », « nm ») écarté : on garde les vrais mots, les années et les lignes sûres.
+    if (k.length < 3 || !(/[A-Za-zÀ-ÿ]{4,}/.test(l.text) || /\d{2}/.test(l.text) || (l.conf >= 75 && k.length >= 3))) continue;
+    const cur = lines.get(k);
+    if (!cur || l.conf > cur.conf) lines.set(k, l);
+  }
+  const ls = [...lines.values()].sort((a, b) => a.y - b.y).slice(0, 45);
+  const maxH = Math.max(0.001, ...ls.map((l) => l.h));
+  const size = (h) => (h / maxH >= 0.66 ? "très gros" : h / maxH >= 0.4 ? "gros" : h / maxH >= 0.22 ? "moyen" : "petit");
+  const pos = (y) => (y < 0.33 ? "haut" : y < 0.66 ? "milieu" : "bas");
+  const layout = ls.map((l) => `- [${size(l.h)}, ${pos(l.y)}, confiance ${l.conf}] ${l.text}`).join("\n");
+  const raws = reads.slice(0, 3).map((r, i) => `Lecture ${i + 1} (${r.variant}) :\n${(r.raw || r.text).replace(/\n{2,}/g, "\n").slice(0, 600)}`).join("\n\n");
+  const all = reads.map((r) => `${r.text}\n${r.raw || ""}`).join("\n");
+  return { prompt: `MISE EN PAGE (lignes de haut en bas, taille relative des lettres) :\n${layout || "(aucune)"}\n\nTEXTES BRUTS :\n${raws}`, all };
+}
+
+// Fusion : les dictionnaires donnent une base sûre ; le LLM peut la corriger (police inhabituelle, mot coupé,
+// mauvaise ligne prise pour l'appellation…) seulement si sa proposition se retrouve dans ce qui a été lu.
+function mergeLlm(rules, j, all = "") {
   const out = { ...rules };
   const str = (v) => (typeof v === "string" ? v.trim() : Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v)).slice(0, 80);
-  for (const k of ["domaine", "name", "grapes", "region"]) if (!out[k] && str(j[k])) out[k] = str(j[k]);
-  if (!out.appellation && str(j.appellation)) { const a = heuristicParseLabel(str(j.appellation)).appellation; out.appellation = a || str(j.appellation); }
-  const v = Number(j.vintage); if (!out.vintage && v >= 1900 && v <= year()) out.vintage = v;
-  const c = str(j.color).toLowerCase().replace("rosé", "rose"); if (!out.color && COLORS[c]) out.color = c;
+  const ok = (v) => v && supportedBy(all, v);
+  for (const k of ["domaine", "name"]) { const v = str(j[k]); if (v && (ok(v) || (!out[k] && k === "name"))) out[k] = v; }
+  { const v = str(j.grapes); if (v && (ok(v) || !out.grapes)) out.grapes = v; }
+  { const v = str(j.region); if (v && !out.region) out.region = v; }
+  if (str(j.appellation)) {
+    const a = heuristicParseLabel(str(j.appellation)).appellation || str(j.appellation);
+    if (!out.appellation || (a !== out.appellation && ok(a))) out.appellation = a;
+  }
+  const digits = all.toUpperCase().replace(/[OQD]/g, "0").replace(/[IL|]/g, "1");
+  const v = Number(j.vintage); if (v >= 1900 && v <= year() && (!out.vintage || (v !== out.vintage && digits.includes(String(v))))) out.vintage = v;
+  const c = str(j.color).toLowerCase().replace("rosé", "rose");
+  if (COLORS[c] && (!out.color || (c !== out.color && ok({ rose: "rosé" }[c] || c)))) out.color = c;
   const al = Number(String(j.alcohol ?? "").replace(",", ".")); if (!out.alcohol && al >= 5 && al <= 23) out.alcohol = String(al);
   for (const k of ["drinkFrom", "drinkTo"]) { const y = Number(j[k]); if (y >= 1900 && y <= 2200) out[k] = y; }
   if (!out.region && out.appellation) out.region = regionFor(out.appellation);
